@@ -27,7 +27,7 @@ Keep dependencies flowing toward backend-independent domain types:
 
 ```text
 main
-  └─ iced_app
+  └─ app
        ├─ review_session ─┐
        ├─ draft_editor ───┤
        ├─ diff_pane ──────┤
@@ -46,7 +46,7 @@ fixtures ───────────────────> model
   normalizes the next generated comment ID. ID exhaustion blocks only new
   comments; existing review data remains readable and reloadable. Once accepted,
   the session keeps snapshot and review fields private.
-- `iced_app.rs` is the Elm-style composition root. It routes semantic messages,
+- `app.rs` is the Elm-style composition root. It routes semantic messages,
   schedules effects, and assembles views; review, draft, export, diff-pane,
   platform, toast, and theme behavior belongs to the responsibility objects it
   composes.
@@ -56,10 +56,10 @@ fixtures ───────────────────> model
 - `draft_editor.rs` owns the draft lifecycle as an explicit idle/new/editing
   state machine, including its anchor, editor content, dirty state, and atomic
   begin/edit/finish/discard transitions.
-- `iced_app/diff_pane.rs` owns cached `DiffMetrics`, semantic drag state,
+- `app/diff_pane.rs` owns cached `DiffMetrics`, semantic drag state,
   cancellation generation, focused comment, and viewport offsets. Immediate
   pointer capture stays in `diff_view.rs`.
-- `iced_app/theme.rs`, `platform.rs`, and `toast.rs` isolate styling, platform
+- `app/theme.rs`, `platform.rs`, and `toast.rs` isolate styling, platform
   font discovery, and timed-notice lifecycle from the composition root.
 - `diff_view.rs` owns Canvas rendering, layout metrics, hit-testing, and
   transient pointer state. It emits semantic `DiffEvent` values and must not
@@ -96,7 +96,7 @@ hierarchies.
 - Return semantic values such as `ReviewDraft`, `DraftDiscard`, `SavedDraft`, or
   `SnapshotReplacementError`, rather than making callers inspect several fields
   to infer what happened.
-- Keep orchestration in `iced_app`; keep the transition itself on the object
+- Keep orchestration in `app`; keep the transition itself on the object
   that owns the affected state.
 - Borrow large snapshots and rows. Do not clone an entire snapshot to satisfy a
   UI or ownership shortcut.

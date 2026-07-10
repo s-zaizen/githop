@@ -10,6 +10,7 @@ before the real `gix` backend is added.
 
 - Native `iced` desktop UI using the `wgpu` renderer and Elm-style state updates
 - Polished three-pane review workspace with review progress and file filtering
+- Responsive, code-first pane sizing for compact and full-size windows
 - Unified diff with old/new line numbers, change coloring, and comment markers
 - Canvas-based virtualized diff rendering, including a 12,000-row stress fixture
 - Line comments with visual-row drag selection, including mixed added/deleted ranges

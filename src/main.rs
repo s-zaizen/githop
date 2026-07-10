@@ -1,0 +1,13 @@
+#![warn(clippy::all)]
+
+mod app;
+mod diff_view;
+mod draft_editor;
+mod fixtures;
+mod markdown;
+mod model;
+mod review_session;
+
+fn main() -> iced::Result {
+    app::run()
+}

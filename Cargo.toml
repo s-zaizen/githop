@@ -1,0 +1,19 @@
+[package]
+name = "githop"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+description = "A lightweight, local-first code review client"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+iced = { version = "=0.14.0", default-features = false, features = ["canvas", "fira-sans", "tokio", "wgpu"] }
+unicode-width = "0.2.2"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+iced = { version = "=0.14.0", default-features = false, features = ["wayland", "x11"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
