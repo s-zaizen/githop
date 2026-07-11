@@ -10,6 +10,15 @@ pub struct DraftEditor {
     state: DraftState,
 }
 
+/// Borrowed, internally consistent data needed to render the active draft.
+pub(crate) struct ActiveDraftView<'a> {
+    pub(crate) anchor: LineRange,
+    pub(crate) editing_comment: Option<CommentId>,
+    pub(crate) content: &'a text_editor::Content,
+    pub(crate) is_dirty: bool,
+    pub(crate) can_save: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DraftDiscard {
     was_dirty: bool,
@@ -43,6 +52,26 @@ impl Default for DraftEditor {
 }
 
 impl DraftEditor {
+    pub(crate) fn active_view(&self) -> Option<ActiveDraftView<'_>> {
+        let (anchor, editing_comment, content) = match &self.state {
+            DraftState::Idle => return None,
+            DraftState::New { anchor, content } => (*anchor, None, content),
+            DraftState::Editing {
+                comment_id,
+                anchor,
+                content,
+            } => (*anchor, Some(*comment_id), content),
+        };
+        let can_save = !content.text().trim().is_empty();
+        Some(ActiveDraftView {
+            anchor,
+            editing_comment,
+            content,
+            is_dirty: editing_comment.is_some() || can_save,
+            can_save,
+        })
+    }
+
     pub fn anchor(&self) -> Option<LineRange> {
         match &self.state {
             DraftState::Idle => None,
@@ -57,16 +86,9 @@ impl DraftEditor {
         }
     }
 
-    pub fn content(&self) -> Option<&text_editor::Content> {
-        match &self.state {
-            DraftState::Idle => None,
-            DraftState::New { content, .. } | DraftState::Editing { content, .. } => Some(content),
-        }
-    }
-
     #[cfg(test)]
     pub fn body(&self) -> Option<String> {
-        self.content().map(text_editor::Content::text)
+        self.active_view().map(|draft| draft.content.text())
     }
 
     pub fn is_active(&self) -> bool {
@@ -79,11 +101,6 @@ impl DraftEditor {
             DraftState::New { content, .. } => !content.text().trim().is_empty(),
             DraftState::Editing { .. } => true,
         }
-    }
-
-    pub fn can_save(&self) -> bool {
-        self.content()
-            .is_some_and(|content| !content.text().trim().is_empty())
     }
 
     pub fn submission(&self) -> Option<ReviewDraft> {
@@ -195,77 +212,4 @@ impl DraftEditor {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::{FileId, HunkId, LineId};
-
-    fn anchor(line: usize) -> LineRange {
-        LineRange::single(FileId(0), HunkId(0), LineId(line))
-    }
-
-    fn type_text(draft: &mut DraftEditor, value: &str) {
-        draft.perform(text_editor::Action::Edit(text_editor::Edit::Paste(
-            std::sync::Arc::new(value.to_owned()),
-        )));
-    }
-
-    #[test]
-    fn a_new_empty_selection_is_active_but_not_dirty() {
-        let mut draft = DraftEditor::default();
-        assert!(!draft.start_new(anchor(1)).was_dirty());
-        assert!(draft.is_active());
-        assert!(!draft.is_dirty());
-        assert!(!draft.can_save());
-
-        type_text(&mut draft, "new feedback");
-        assert!(draft.is_dirty());
-        assert!(draft.can_save());
-        assert!(matches!(
-            draft.submission(),
-            Some(ReviewDraft::New { anchor: value, body })
-                if value == anchor(1) && body == "new feedback"
-        ));
-    }
-
-    #[test]
-    fn editing_is_dirty_even_when_the_body_is_blank() {
-        let comment = ReviewComment {
-            id: CommentId(7),
-            anchor: anchor(2),
-            body: String::new(),
-        };
-        let mut draft = DraftEditor::default();
-        assert!(draft.start_editing(&comment));
-        assert!(draft.is_dirty());
-        assert_eq!(draft.editing_comment(), Some(comment.id));
-        assert!(!draft.can_save());
-    }
-
-    #[test]
-    fn a_new_selection_atomically_replaces_the_previous_draft() {
-        let mut draft = DraftEditor::default();
-        draft.start_new(anchor(1));
-        type_text(&mut draft, "discard me");
-
-        assert!(draft.start_new(anchor(3)).was_dirty());
-        assert_eq!(draft.anchor(), Some(anchor(3)));
-        assert_eq!(draft.body().as_deref(), Some(""));
-        assert_eq!(draft.editing_comment(), None);
-    }
-
-    #[test]
-    fn a_dirty_draft_blocks_entering_edit_mode() {
-        let mut draft = DraftEditor::default();
-        draft.start_new(anchor(1));
-        type_text(&mut draft, "unsaved");
-        let comment = ReviewComment {
-            id: CommentId(1),
-            anchor: anchor(2),
-            body: "saved".into(),
-        };
-
-        assert!(!draft.start_editing(&comment));
-        assert_eq!(draft.anchor(), Some(anchor(1)));
-        assert_eq!(draft.editing_comment(), None);
-    }
-}
+mod tests;

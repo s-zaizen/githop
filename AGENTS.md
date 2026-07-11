@@ -47,23 +47,32 @@ fixtures ───────────────────> model
   comments; existing review data remains readable and reloadable. Once accepted,
   the session keeps snapshot and review fields private.
 - `app.rs` is the Elm-style composition root. It routes semantic messages,
-  schedules effects, and assembles views; review, draft, export, diff-pane,
-  platform, toast, and theme behavior belongs to the responsibility objects it
-  composes.
+  coordinates cross-object transitions and effects, and assembles only the
+  top-level workspace, header, diff pane, and status bar.
+- `app/file_panel.rs` owns the changed-file filter and file-list view.
+  `app/review_panel.rs` owns review-pane visibility, tab selection, delete
+  confirmation, and the comments/export subtree. Both borrow domain state while
+  rendering; neither owns or mutates a `ReviewSession` or `DraftEditor`.
+- `app/workspace_layout.rs` is the pure responsive sizing policy.
+  `app/components.rs` contains stateless shared view primitives. Do not move
+  application state or effects into either module.
 - `review_session.rs` owns the active immutable snapshot and review lifecycle:
   selected file, viewed state, comments, stale state, and validated range
   transitions.
 - `draft_editor.rs` owns the draft lifecycle as an explicit idle/new/editing
   state machine, including its anchor, editor content, dirty state, and atomic
-  begin/edit/finish/discard transitions.
+  begin/edit/finish/discard transitions. `ActiveDraftView` is a borrowed render
+  projection, not a second state owner.
 - `app/diff_pane.rs` owns cached `DiffMetrics`, semantic drag state,
   cancellation generation, focused comment, and viewport offsets. Immediate
   pointer capture stays in `diff_view.rs`.
-- `app/theme.rs`, `platform.rs`, and `toast.rs` isolate styling, platform
-  font discovery, and timed-notice lifecycle from the composition root.
-- `diff_view.rs` owns Canvas rendering, layout metrics, hit-testing, and
-  transient pointer state. It emits semantic `DiffEvent` values and must not
-  mutate `ReviewState` or access a repository.
+- `app/theme.rs`, `platform.rs`, and `toast.rs` isolate styling, platform font
+  discovery, and timed-notice lifecycle from the composition root.
+- `diff_view.rs` owns the stable Canvas program and transient pointer state.
+  `diff_view/layout.rs` owns metrics, geometry, hit-testing, and scrolling;
+  `diff_view/render.rs` owns stateless paint helpers. They emit or support
+  semantic `DiffEvent` values and must not mutate `ReviewState` or access a
+  repository.
 - `markdown.rs` exposes the concrete, pure `MarkdownExporter` policy object. It
   performs no filesystem, clipboard, UI, or repository I/O. Add an exporter
   trait only when a second output format or real test double needs the port.
@@ -106,9 +115,10 @@ hierarchies.
 - Do not extract an object solely to reduce a file's line count. Extract it when
   it owns a stable invariant or lifecycle.
 
-`ReviewSession`, `DraftEditor`, and `DiffPaneState` are separate concerns. Do not
-combine them into a new god object, and do not move Canvas-only drag state into
-any of them.
+`ReviewSession`, `DraftEditor`, `DiffPaneState`, `ChangedFilesPanel`, and
+`ReviewPanelState` are separate concerns. Do not combine them into a new god
+object, and do not move Canvas-only drag state into any of them. Panel state may
+own presentation choices, but never snapshot, draft, or review lifecycle data.
 
 ## Domain invariants
 
@@ -207,6 +217,22 @@ any of them.
 - Add integration cases appropriate to the change from: clean repository,
   staged/unstaged changes, added/deleted files, multiple hunks, rename, binary
   content, non-UTF-8 paths on Unix, and large input.
+
+## Test organization
+
+- Keep test bodies out of production module files. A production module should
+  declare only `#[cfg(test)] mod tests;`; place its private-behavior tests in the
+  corresponding `tests.rs` child module (for example, `app.rs` uses
+  `app/tests.rs`, and `app/diff_pane.rs` uses `app/diff_pane/tests.rs`).
+- Child test modules may exercise private implementation boundaries through
+  `use super::*`; do not make production items public only to support a test.
+- Put tests that need only the crate's public API under the repository-level
+  `tests/` directory once a library API exists. Keep reusable integration-test
+  support under `tests/support/` so Cargo does not treat each helper as a test
+  crate.
+- Keep small `#[cfg(test)]` accessors beside the state they expose when they
+  avoid widening production visibility. Do not put test cases or large fixture
+  bodies in production files.
 
 ## Validation gates
 

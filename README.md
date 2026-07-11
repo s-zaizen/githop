@@ -40,9 +40,11 @@ The application uses Rust-style object composition instead of inheritance:
 
 - `ReviewSession` owns the immutable snapshot and saved review transitions.
 - `DraftEditor` owns the idle/new/editing draft state machine.
+- `ChangedFilesPanel` and `ReviewPanelState` own their local presentation state.
 - `DiffPaneState` owns layout metrics, scroll, focus, and drag cancellation state.
+- `diff_view::layout` and `diff_view::render` isolate Canvas geometry and painting.
 - `MarkdownExporter` owns deterministic Markdown projection policy.
-- `GithopApp` remains the iced message, view-assembly, and effect composition root.
+- `GithopApp` remains the iced message and cross-object effect composition root.
 
 See [`AGENTS.md`](AGENTS.md) for dependency direction, invariants, validation gates,
 and commit-granularity rules.

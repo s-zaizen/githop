@@ -17,18 +17,41 @@ pub(super) const DANGER: Color = Color::from_rgb8(238, 112, 130);
 pub(super) const WARNING: Color = Color::from_rgb8(238, 181, 86);
 pub(super) const COMMENT: Color = Color::from_rgb8(176, 133, 255);
 
-pub(super) fn badge_style(color: Color) -> container::Style {
+fn border(color: Color, width: f32, radius: f32) -> Border {
+    Border {
+        color,
+        width,
+        radius: radius.into(),
+    }
+}
+
+fn box_style(background: Color, border: Border) -> container::Style {
     container::Style {
-        text_color: None,
-        background: Some(Background::Color(color.scale_alpha(0.14))),
-        border: Border {
-            color: color.scale_alpha(0.5),
-            width: 1.0,
-            radius: 5.0.into(),
-        },
+        background: Some(Background::Color(background)),
+        border,
+        ..container::Style::default()
+    }
+}
+
+fn button_style(background: Color, text_color: Color, border: Border) -> button::Style {
+    button::Style {
+        background: Some(Background::Color(background)),
+        text_color,
+        border,
         shadow: Shadow::default(),
         snap: false,
     }
+}
+
+fn control_border(focused: bool) -> Border {
+    border(if focused { ACCENT } else { BORDER }, 1.0, 6.0)
+}
+
+pub(super) fn badge_style(color: Color) -> container::Style {
+    box_style(
+        color.scale_alpha(0.14),
+        border(color.scale_alpha(0.5), 1.0, 5.0),
+    )
 }
 
 pub(super) fn status_color(status: FileStatus) -> Color {
@@ -40,113 +63,49 @@ pub(super) fn status_color(status: FileStatus) -> Color {
 }
 
 pub(super) fn panel_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(PANEL)),
-        border: Border {
-            color: BORDER,
-            width: 1.0,
-            radius: 0.0.into(),
-        },
-        ..container::Style::default()
-    }
+    box_style(PANEL, border(BORDER, 1.0, 0.0))
 }
 
 pub(super) fn canvas_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(CANVAS)),
-        ..container::Style::default()
-    }
+    box_style(CANVAS, Border::default())
 }
 
 pub(super) fn surface_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(SURFACE)),
-        border: Border {
-            color: BORDER,
-            width: 1.0,
-            radius: 6.0.into(),
-        },
-        ..container::Style::default()
-    }
+    box_style(SURFACE, border(BORDER, 1.0, 6.0))
 }
 
 pub(super) fn logo_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(ACCENT)),
-        border: Border {
-            radius: 7.0.into(),
-            ..Border::default()
-        },
-        ..container::Style::default()
-    }
+    box_style(ACCENT, border(Color::TRANSPARENT, 0.0, 7.0))
 }
 
 pub(super) fn accent_card_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(SURFACE)),
-        border: Border {
-            color: ACCENT,
-            width: 1.0,
-            radius: 8.0.into(),
-        },
-        ..container::Style::default()
-    }
+    box_style(SURFACE, border(ACCENT, 1.0, 8.0))
 }
 
 pub(super) fn accent_soft_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(ACCENT_SOFT)),
-        border: Border {
-            radius: 7.0.into(),
-            ..Border::default()
-        },
-        ..container::Style::default()
-    }
+    box_style(ACCENT_SOFT, border(Color::TRANSPARENT, 0.0, 7.0))
 }
 
 pub(super) fn warning_style(_theme: &Theme) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(Color::from_rgb8(60, 44, 28))),
-        border: Border {
-            color: WARNING,
-            width: 1.0,
-            radius: 7.0.into(),
-        },
-        ..container::Style::default()
-    }
+    box_style(Color::from_rgb8(60, 44, 28), border(WARNING, 1.0, 7.0))
 }
 
 pub(super) fn toast_style(_theme: &Theme) -> container::Style {
     container::Style {
-        background: Some(Background::Color(SURFACE)),
-        border: Border {
-            color: ACCENT,
-            width: 1.0,
-            radius: 7.0.into(),
-        },
         shadow: Shadow {
             color: Color::BLACK.scale_alpha(0.45),
             offset: iced::Vector::new(0.0, 4.0),
             blur_radius: 12.0,
         },
-        ..container::Style::default()
+        ..box_style(SURFACE, border(ACCENT, 1.0, 7.0))
     }
 }
 
 pub(super) fn comment_card_style(focused: bool) -> container::Style {
-    container::Style {
-        background: Some(Background::Color(if focused {
-            ACCENT_SOFT
-        } else {
-            SURFACE
-        })),
-        border: Border {
-            color: if focused { ACCENT } else { BORDER },
-            width: 1.0,
-            radius: 7.0.into(),
-        },
-        ..container::Style::default()
-    }
+    box_style(
+        if focused { ACCENT_SOFT } else { SURFACE },
+        border(if focused { ACCENT } else { BORDER }, 1.0, 7.0),
+    )
 }
 
 pub(super) fn accent_button(_theme: &Theme, status: button::Status) -> button::Style {
@@ -156,20 +115,12 @@ pub(super) fn accent_button(_theme: &Theme, status: button::Status) -> button::S
         button::Status::Disabled => ACCENT.scale_alpha(0.35),
         button::Status::Active => ACCENT,
     };
-    button::Style {
-        background: Some(Background::Color(background)),
-        text_color: if matches!(status, button::Status::Disabled) {
-            MUTED
-        } else {
-            Color::WHITE
-        },
-        border: Border {
-            radius: 6.0.into(),
-            ..Border::default()
-        },
-        shadow: Shadow::default(),
-        snap: false,
-    }
+    let text = if matches!(status, button::Status::Disabled) {
+        MUTED
+    } else {
+        Color::WHITE
+    };
+    button_style(background, text, border(Color::TRANSPARENT, 0.0, 6.0))
 }
 
 pub(super) fn subtle_button(_theme: &Theme, status: button::Status) -> button::Style {
@@ -178,21 +129,12 @@ pub(super) fn subtle_button(_theme: &Theme, status: button::Status) -> button::S
         button::Status::Disabled => SURFACE.scale_alpha(0.45),
         button::Status::Active => SURFACE,
     };
-    button::Style {
-        background: Some(Background::Color(background)),
-        text_color: if matches!(status, button::Status::Disabled) {
-            MUTED.scale_alpha(0.6)
-        } else {
-            FOREGROUND
-        },
-        border: Border {
-            color: BORDER,
-            width: 1.0,
-            radius: 6.0.into(),
-        },
-        shadow: Shadow::default(),
-        snap: false,
-    }
+    let text = if matches!(status, button::Status::Disabled) {
+        MUTED.scale_alpha(0.6)
+    } else {
+        FOREGROUND
+    };
+    button_style(background, text, border(BORDER, 1.0, 6.0))
 }
 
 pub(super) fn file_button_style(
@@ -207,17 +149,11 @@ pub(super) fn file_button_style(
     } else {
         Color::TRANSPARENT
     };
-    button::Style {
-        background: Some(Background::Color(background)),
-        text_color: FOREGROUND,
-        border: Border {
-            color: if selected { ACCENT } else { Color::TRANSPARENT },
-            width: 1.0,
-            radius: 7.0.into(),
-        },
-        shadow: Shadow::default(),
-        snap: false,
-    }
+    button_style(
+        background,
+        FOREGROUND,
+        border(if selected { ACCENT } else { Color::TRANSPARENT }, 1.0, 7.0),
+    )
 }
 
 pub(super) fn tab_button_style(
@@ -235,15 +171,7 @@ pub(super) fn tab_button_style(
 pub(super) fn input_style(theme: &Theme, status: text_input::Status) -> text_input::Style {
     let mut style = text_input::default(theme, status);
     style.background = Background::Color(SURFACE);
-    style.border = Border {
-        color: if matches!(status, text_input::Status::Focused { .. }) {
-            ACCENT
-        } else {
-            BORDER
-        },
-        width: 1.0,
-        radius: 6.0.into(),
-    };
+    style.border = control_border(matches!(status, text_input::Status::Focused { .. }));
     style.placeholder = MUTED;
     style.value = FOREGROUND;
     style.selection = ACCENT_SOFT;
@@ -253,15 +181,7 @@ pub(super) fn input_style(theme: &Theme, status: text_input::Status) -> text_inp
 pub(super) fn editor_style(theme: &Theme, status: text_editor::Status) -> text_editor::Style {
     let mut style = text_editor::default(theme, status);
     style.background = Background::Color(Color::from_rgb8(18, 22, 28));
-    style.border = Border {
-        color: if matches!(status, text_editor::Status::Focused { .. }) {
-            ACCENT
-        } else {
-            BORDER
-        },
-        width: 1.0,
-        radius: 6.0.into(),
-    };
+    style.border = control_border(matches!(status, text_editor::Status::Focused { .. }));
     style.placeholder = MUTED;
     style.value = FOREGROUND;
     style.selection = ACCENT_SOFT;
@@ -271,10 +191,6 @@ pub(super) fn editor_style(theme: &Theme, status: text_editor::Status) -> text_e
 pub(super) fn dark_scroll_style(theme: &Theme, status: scrollable::Status) -> scrollable::Style {
     let mut style = scrollable::default(theme, status);
     style.container.background = Some(Background::Color(Color::from_rgb8(12, 15, 20)));
-    style.container.border = Border {
-        color: BORDER,
-        width: 1.0,
-        radius: 7.0.into(),
-    };
+    style.container.border = border(BORDER, 1.0, 7.0);
     style
 }

@@ -1,0 +1,121 @@
+use std::time::Duration;
+
+use iced::widget::{column, container, text, tooltip};
+use iced::{Alignment, Color, Element, Font, Length};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use super::theme::{FOREGROUND, MUTED, badge_style, surface_style};
+
+pub(super) fn middle_elide(value: &str, max_columns: usize) -> String {
+    if UnicodeWidthStr::width(value) <= max_columns {
+        return value.to_owned();
+    }
+    if max_columns == 0 {
+        return String::new();
+    }
+    if max_columns == 1 {
+        return "…".to_owned();
+    }
+
+    let content_columns = max_columns - 1;
+    let prefix_columns = content_columns / 3;
+    let suffix_columns = content_columns - prefix_columns;
+    let prefix_end = prefix_end_for_width(value, prefix_columns);
+    let suffix_start = suffix_start_for_width(value, suffix_columns);
+
+    format!("{}…{}", &value[..prefix_end], &value[suffix_start..])
+}
+
+fn prefix_end_for_width(value: &str, max_columns: usize) -> usize {
+    let mut columns = 0;
+    let mut end = 0;
+    for (index, character) in value.char_indices() {
+        let width = UnicodeWidthChar::width(character).unwrap_or(0);
+        if columns + width > max_columns {
+            break;
+        }
+        columns += width;
+        end = index + character.len_utf8();
+    }
+    end
+}
+
+fn suffix_start_for_width(value: &str, max_columns: usize) -> usize {
+    let mut columns = 0;
+    let mut start = value.len();
+    for (index, character) in value.char_indices().rev() {
+        let width = UnicodeWidthChar::width(character).unwrap_or(0);
+        if columns + width > max_columns {
+            break;
+        }
+        columns += width;
+        start = index;
+    }
+    start
+}
+
+pub(super) fn path_label<'a, Message: 'a>(
+    path: &'a str,
+    max_columns: usize,
+    size: f32,
+) -> Element<'a, Message> {
+    tooltip(
+        text(middle_elide(path, max_columns))
+            .font(Font::MONOSPACE)
+            .size(size)
+            .color(FOREGROUND),
+        container(
+            text(path)
+                .font(Font::MONOSPACE)
+                .size(11)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .color(FOREGROUND),
+        )
+        .max_width(360)
+        .padding([6, 8])
+        .style(surface_style),
+        tooltip::Position::Bottom,
+    )
+    .delay(Duration::from_millis(400))
+    .into()
+}
+
+pub(super) fn badge<'a, Message: 'a>(
+    label: impl Into<String>,
+    color: Color,
+) -> Element<'a, Message> {
+    container(text(label.into()).size(10).color(color))
+        .padding([3, 7])
+        .style(move |_theme| badge_style(color))
+        .into()
+}
+
+pub(super) fn empty_state<'a, Message: 'a>(
+    title: &'a str,
+    description: &'a str,
+) -> Element<'a, Message> {
+    container(
+        column![
+            text(title).size(13).color(FOREGROUND),
+            text(description).size(11).color(MUTED),
+        ]
+        .align_x(Alignment::Center)
+        .spacing(5),
+    )
+    .width(Length::Fill)
+    .padding([24, 12])
+    .center_x(Length::Fill)
+    .style(surface_style)
+    .into()
+}
+
+pub(super) fn comment_count_label(count: usize) -> String {
+    if count == 1 {
+        "1 comment".to_owned()
+    } else {
+        format!("{count} comments")
+    }
+}
+
+#[cfg(test)]
+mod tests;
