@@ -1,6 +1,6 @@
 use iced::keyboard::{self, key};
 use iced::widget::{Space, button, column, container, row, scrollable, text, text_editor};
-use iced::{Alignment, Element, Font, Length};
+use iced::{Alignment, Element, Length};
 
 use super::Message;
 use super::components::{badge, comment_count_label, empty_state};
@@ -14,6 +14,7 @@ use crate::draft_editor::{ActiveDraftView, DraftEditor};
 use crate::markdown::MarkdownExporter;
 use crate::model::{CommentId, LineRange, ReviewComment};
 use crate::review_session::ReviewSession;
+use crate::typography::CODE_FONT;
 
 pub(super) const COMMENT_EDITOR_ID: &str = "comment-editor";
 pub(super) const COMMENTS_SCROLL_ID: &str = "review-comments";
@@ -169,7 +170,7 @@ impl ReviewPanelState {
                     ]
                     .align_y(Alignment::Center),
                     text(anchor_label(session, active.anchor))
-                        .font(Font::MONOSPACE)
+                        .font(CODE_FONT)
                         .size(10)
                         .color(MUTED),
                     text(helper).size(10).color(helper_color),
@@ -300,7 +301,7 @@ impl ReviewPanelState {
                 .spacing(6),
                 button(
                     text(anchor_label(session, comment.anchor))
-                        .font(Font::MONOSPACE)
+                        .font(CODE_FONT)
                         .size(10)
                         .color(MUTED),
                 )
@@ -394,7 +395,7 @@ impl ReviewPanelState {
         let preview: Element<'_, Message> = if has_comments {
             let content = container(
                 text(markdown)
-                    .font(Font::MONOSPACE)
+                    .font(CODE_FONT)
                     .size(10)
                     .color(FOREGROUND),
             )

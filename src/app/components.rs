@@ -1,10 +1,11 @@
 use std::time::Duration;
 
 use iced::widget::{column, container, text, tooltip};
-use iced::{Alignment, Color, Element, Font, Length};
+use iced::{Alignment, Color, Element, Length};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::theme::{FOREGROUND, MUTED, badge_style, surface_style};
+use crate::typography::CODE_FONT;
 
 pub(super) fn middle_elide(value: &str, max_columns: usize) -> String {
     if UnicodeWidthStr::width(value) <= max_columns {
@@ -61,12 +62,12 @@ pub(super) fn elided_label<'a, Message: 'a>(
 ) -> Element<'a, Message> {
     tooltip(
         text(middle_elide(value, max_columns))
-            .font(Font::MONOSPACE)
+            .font(CODE_FONT)
             .size(size)
             .color(FOREGROUND),
         container(
             text(value)
-                .font(Font::MONOSPACE)
+                .font(CODE_FONT)
                 .size(11)
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .color(FOREGROUND),

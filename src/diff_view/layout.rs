@@ -14,7 +14,7 @@ pub(super) const PREFIX_X: f32 = 140.0;
 pub(super) const CODE_X: f32 = 160.0;
 const EDGE_ZONE: f32 = 40.0;
 pub(super) const MAX_AUTO_SCROLL_PX_PER_SECOND: f32 = 960.0;
-pub(super) const CHARACTER_WIDTH: f32 = 7.9;
+pub(super) const CHARACTER_WIDTH: f32 = 7.8;
 const TAB_WIDTH: usize = 4;
 const RIGHT_CLIP_INSET: f32 = 8.0;
 

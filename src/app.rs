@@ -32,6 +32,7 @@ use crate::fixtures;
 use crate::markdown::MarkdownExporter;
 use crate::model::{CommentId, FileId, LineRange};
 use crate::review_session::{NextUnviewed, ReviewSession, SavedDraft};
+use crate::typography::CODE_FONT_BYTES;
 
 struct GithopApp {
     session: ReviewSession,
@@ -83,7 +84,8 @@ pub(super) fn run() -> iced::Result {
             position: window::Position::Centered,
             ..Default::default()
         })
-        .default_font(Font::DEFAULT);
+        .default_font(Font::DEFAULT)
+        .font(CODE_FONT_BYTES);
     if let Some(font) = load_cjk_font() {
         application.font(font).run()
     } else {

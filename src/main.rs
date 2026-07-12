@@ -7,6 +7,7 @@ mod fixtures;
 mod markdown;
 mod model;
 mod review_session;
+mod typography;
 
 fn main() -> iced::Result {
     app::run()

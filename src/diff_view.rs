@@ -3,9 +3,10 @@ use iced::keyboard;
 use iced::mouse;
 use iced::time::{Duration, Instant};
 use iced::widget::canvas::{self, Canvas};
-use iced::{Color, Element, Font, Length, Point, Rectangle, Size, Theme};
+use iced::{Color, Element, Length, Point, Rectangle, Size, Theme};
 
 use crate::model::{DiffFile, FileId, HunkId, LineId, LineKind, ReviewState};
+use crate::typography::CODE_FONT;
 
 mod layout;
 mod render;
@@ -331,7 +332,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                             expand_tabs(row.display_text().as_ref()),
                             Point::new(44.0, y + ROW_HEIGHT / 2.0),
                             HUNK_TEXT,
-                            Font::MONOSPACE,
+                            CODE_FONT,
                             13.0,
                             alignment::Horizontal::Left,
                         );
@@ -344,7 +345,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                     LineKind::Context => TEXT,
                     LineKind::Hunk => HUNK_TEXT,
                 };
-                let code_font = Font::MONOSPACE;
+                let code_font = CODE_FONT;
                 if let Some(clip) = row_text_clip(bounds, y, CODE_X - 8.0) {
                     frame.with_clip(clip, |code_frame| {
                         fill_text(
@@ -365,7 +366,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                         old.to_string(),
                         Point::new(OLD_LINE_X, y + ROW_HEIGHT / 2.0),
                         MUTED,
-                        Font::MONOSPACE,
+                        CODE_FONT,
                         12.0,
                         alignment::Horizontal::Right,
                     );
@@ -376,7 +377,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                         new.to_string(),
                         Point::new(NEW_LINE_X, y + ROW_HEIGHT / 2.0),
                         MUTED,
-                        Font::MONOSPACE,
+                        CODE_FONT,
                         12.0,
                         alignment::Horizontal::Right,
                     );
@@ -386,7 +387,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                     row.kind.prefix().to_string(),
                     Point::new(PREFIX_X, y + ROW_HEIGHT / 2.0),
                     code_color,
-                    Font::MONOSPACE,
+                    CODE_FONT,
                     13.0,
                     alignment::Horizontal::Center,
                 );
@@ -399,7 +400,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                         marker.to_owned(),
                         Point::new(GUTTER_WIDTH / 2.0, y + ROW_HEIGHT / 2.0),
                         if selected { ACCENT } else { MUTED },
-                        Font::MONOSPACE,
+                        CODE_FONT,
                         13.0,
                         alignment::Horizontal::Center,
                     );
