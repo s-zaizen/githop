@@ -6,7 +6,7 @@ use super::*;
 fn exports_a_deterministic_self_contained_review() {
     let (snapshot, review) = fixtures::demo();
     let exporter = MarkdownExporter::default();
-    let markdown = exporter.render(&snapshot, &review);
+    let markdown = exporter.render(&snapshot, &review, false);
     assert_eq!(
         exporter.context_lines(),
         MarkdownExporter::DEFAULT_CONTEXT_LINES
@@ -35,18 +35,64 @@ fn pads_inline_code_that_starts_or_ends_with_backticks() {
 
 #[test]
 fn preserves_comments_with_invalid_anchors() {
-    let (snapshot, mut review) = fixtures::demo();
+    let (mut snapshot, mut review) = fixtures::demo();
+    snapshot.files[0].new_mode = Some(0o100755);
     review.comments[0].anchor = LineRange {
         file_id: review.comments[0].anchor.file_id,
         hunk_id: review.comments[0].anchor.hunk_id,
         start: crate::model::LineId(usize::MAX),
         end: crate::model::LineId(usize::MAX),
     };
-    let markdown = MarkdownExporter::default().render(&snapshot, &review);
+    let markdown = MarkdownExporter::default().render(&snapshot, &review, false);
     assert!(markdown.contains("### C001"));
     assert!(markdown.contains("- Anchor: outdated"));
+    assert!(markdown.contains("- Mode: 100644 → 100755"));
     assert!(markdown.contains("エラーを握り潰さず"));
     assert!(markdown.contains("<outdated anchor>"));
+}
+
+#[test]
+fn exports_one_sided_modes_for_added_files() {
+    let (mut snapshot, mut review) = fixtures::demo();
+    let file = &mut snapshot.files[1];
+    file.new_mode = Some(0o100755);
+    let anchor = LineRange::single(file.id, file.rows[1].hunk_id, file.rows[1].id);
+    review.comments.clear();
+    review
+        .add_comment(anchor, "Review this executable")
+        .expect("comment is added");
+
+    let markdown = MarkdownExporter::default().render(&snapshot, &review, false);
+
+    assert!(markdown.contains("- New mode: 100755"));
+}
+
+#[test]
+fn marks_a_stale_snapshot_inside_the_self_contained_prompt() {
+    let (snapshot, review) = fixtures::demo();
+
+    let stale = MarkdownExporter::default().render(&snapshot, &review, true);
+    let fresh = MarkdownExporter::default().render(&snapshot, &review, false);
+
+    assert!(stale.contains("- Freshness: refresh recommended"));
+    assert!(!fresh.contains("- Freshness:"));
+}
+
+#[test]
+fn exports_an_explicit_missing_eof_newline_marker() {
+    let (mut snapshot, review) = fixtures::demo();
+    let anchor = review.comments[0].anchor;
+    let row = snapshot
+        .files
+        .iter_mut()
+        .find(|file| file.id == anchor.file_id)
+        .and_then(|file| file.rows.iter_mut().find(|row| row.id == anchor.start))
+        .expect("commented row");
+    row.missing_newline = true;
+
+    let output = MarkdownExporter::default().render(&snapshot, &review, false);
+
+    assert!(output.contains("\\ No newline at end of file"));
 }
 
 #[test]
@@ -67,7 +113,7 @@ fn exports_mixed_visual_ranges_with_old_and_new_line_spans() {
         .expect("non-empty comment is added");
 
     let exporter = MarkdownExporter::default();
-    let markdown = exporter.render(&snapshot, &review);
+    let markdown = exporter.render(&snapshot, &review, false);
 
     assert!(!markdown.contains("- Side:"));
     assert!(markdown.contains("- Old line: 3"));
@@ -92,7 +138,7 @@ fn exports_pure_old_ranges_with_explicit_old_line_metadata() {
         .add_comment(anchor, "Review the removed line")
         .expect("non-empty comment is added");
 
-    let markdown = MarkdownExporter::default().render(&snapshot, &review);
+    let markdown = MarkdownExporter::default().render(&snapshot, &review, false);
 
     assert!(markdown.contains("- Old line: 3"));
     assert!(!markdown.contains("- New line:"));
@@ -115,7 +161,7 @@ fn exports_every_available_span_for_context_and_changed_rows() {
         .add_comment(anchor, "Review context and deletion")
         .expect("non-empty comment is added");
 
-    let markdown = MarkdownExporter::default().render(&snapshot, &review);
+    let markdown = MarkdownExporter::default().render(&snapshot, &review, false);
 
     assert!(markdown.contains("- Old lines: 2-3"));
     assert!(markdown.contains("- New line: 2"));
@@ -125,8 +171,8 @@ fn exports_every_available_span_for_context_and_changed_rows() {
 fn uses_the_configured_number_of_context_lines() {
     let (snapshot, review) = fixtures::demo();
 
-    let compact = MarkdownExporter::new(0).render(&snapshot, &review);
-    let default = MarkdownExporter::default().render(&snapshot, &review);
+    let compact = MarkdownExporter::new(0).render(&snapshot, &review, false);
+    let default = MarkdownExporter::default().render(&snapshot, &review, false);
 
     assert!(!compact.contains("+    validate(snapshot)?;"));
     assert!(default.contains("+    validate(snapshot)?;"));

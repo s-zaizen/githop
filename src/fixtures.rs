@@ -1,6 +1,6 @@
 use crate::model::{
-    DiffFile, DiffRow, DiffSnapshot, FileId, FileStatus, HunkId, LineId, LineKind, LineRange,
-    ReviewState,
+    DiffContent, DiffFile, DiffRow, DiffSnapshot, FileId, FileStatus, HunkId, LineId, LineKind,
+    LineRange, ReviewState,
 };
 
 pub fn demo() -> (DiffSnapshot, ReviewState) {
@@ -56,6 +56,7 @@ impl Ids {
             old_line,
             new_line,
             text: text.into(),
+            missing_newline: false,
         }
     }
 }
@@ -149,6 +150,9 @@ fn modified_review_file(id: FileId, ids: &mut Ids) -> DiffFile {
         old_path: Some("src/review.rs".into()),
         new_path: Some("src/review.rs".into()),
         status: FileStatus::Modified,
+        content: DiffContent::Text,
+        old_mode: Some(0o100644),
+        new_mode: Some(0o100644),
         language: "rs",
         additions: 6,
         deletions: 3,
@@ -204,6 +208,9 @@ fn added_markdown_file(id: FileId, ids: &mut Ids) -> DiffFile {
         old_path: None,
         new_path: Some("src/markdown.rs".into()),
         status: FileStatus::Added,
+        content: DiffContent::Text,
+        old_mode: None,
+        new_mode: Some(0o100644),
         language: "rs",
         additions: 8,
         deletions: 0,
@@ -244,6 +251,9 @@ fn deleted_legacy_file(id: FileId, ids: &mut Ids) -> DiffFile {
         old_path: Some("src/legacy_export.rs".into()),
         new_path: None,
         status: FileStatus::Deleted,
+        content: DiffContent::Text,
+        old_mode: Some(0o100644),
+        new_mode: None,
         language: "rs",
         additions: 0,
         deletions: 5,
@@ -289,6 +299,9 @@ fn stress_file(id: FileId, ids: &mut Ids) -> DiffFile {
         old_path: Some("perf/generated/reviews/large_virtualized_diff_fixture.rs".into()),
         new_path: Some("perf/generated/reviews/large_virtualized_diff_fixture.rs".into()),
         status: FileStatus::Modified,
+        content: DiffContent::Text,
+        old_mode: Some(0o100644),
+        new_mode: Some(0o100644),
         language: "rs",
         additions: ADDITIONS,
         deletions: 0,

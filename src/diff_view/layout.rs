@@ -30,7 +30,7 @@ impl DiffMetrics {
             .rows
             .iter()
             .filter(|row| row.kind != LineKind::Hunk)
-            .map(|row| display_columns(&row.text))
+            .map(|row| display_columns(row.display_text().as_ref()))
             .max()
             .unwrap_or(0);
         let row_indices = file

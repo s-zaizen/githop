@@ -173,9 +173,11 @@ impl GithopApp {
                 if self.has_unsaved_draft() {
                     self.set_toast("Save or cancel the draft before copying");
                 } else if !self.session.comments().is_empty() {
-                    let markdown = self
-                        .exporter
-                        .render(self.session.snapshot(), self.session.review());
+                    let markdown = self.exporter.render(
+                        self.session.snapshot(),
+                        self.session.review(),
+                        self.session.is_snapshot_stale(),
+                    );
                     self.set_toast("AI Prompt copied to clipboard");
                     return iced::clipboard::write(markdown);
                 }

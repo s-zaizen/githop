@@ -328,7 +328,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                     frame.with_clip(clip, |hunk_frame| {
                         fill_text(
                             hunk_frame,
-                            expand_tabs(&row.text),
+                            expand_tabs(row.display_text().as_ref()),
                             Point::new(44.0, y + ROW_HEIGHT / 2.0),
                             HUNK_TEXT,
                             Font::MONOSPACE,
@@ -349,7 +349,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                     frame.with_clip(clip, |code_frame| {
                         fill_text(
                             code_frame,
-                            expand_tabs(&row.text),
+                            expand_tabs(row.display_text().as_ref()),
                             Point::new(CODE_X - scroll_x, y + ROW_HEIGHT / 2.0),
                             code_color,
                             code_font,

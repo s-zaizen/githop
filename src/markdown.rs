@@ -16,7 +16,12 @@ impl MarkdownExporter {
         self.context_lines
     }
 
-    pub fn render(&self, snapshot: &DiffSnapshot, review: &ReviewState) -> String {
+    pub fn render(
+        &self,
+        snapshot: &DiffSnapshot,
+        review: &ReviewState,
+        snapshot_stale: bool,
+    ) -> String {
         let mut output = String::new();
         output.push_str("# githop local review\n\n");
         output.push_str(
@@ -30,9 +35,15 @@ impl MarkdownExporter {
         output.push_str(&format!("- Base: {}\n", inline_code(&snapshot.base)));
         output.push_str(&format!("- Head: {}\n", inline_code(&snapshot.head)));
         output.push_str(&format!(
-            "- Snapshot: {}\n\n",
+            "- Snapshot: {}\n",
             inline_code(&snapshot.snapshot_id)
         ));
+        if snapshot_stale {
+            output.push_str(
+                "- Freshness: refresh recommended; the repository may have changed after this snapshot was captured.\n",
+            );
+        }
+        output.push('\n');
 
         if review.comments.is_empty() {
             output.push_str("## Review comments\n\nNo unresolved comments.\n");
@@ -95,14 +106,19 @@ impl MarkdownExporter {
     fn render_anchor(&self, output: &mut String, file: Option<&DiffFile>, range: LineRange) {
         let Some(file) = file else {
             write_outdated_anchor(output, range);
+            output.push('\n');
             return;
         };
         let Some(spans) = file.line_spans(range) else {
             write_outdated_anchor(output, range);
+            write_file_modes(output, file);
+            output.push('\n');
             return;
         };
         if spans.old.is_none() && spans.new.is_none() {
             write_outdated_anchor(output, range);
+            write_file_modes(output, file);
+            output.push('\n');
             return;
         }
         if let Some(old) = spans.old {
@@ -111,6 +127,7 @@ impl MarkdownExporter {
         if let Some(new) = spans.new {
             write_named_span(output, "New", new);
         }
+        write_file_modes(output, file);
         output.push('\n');
     }
 
@@ -143,6 +160,9 @@ impl MarkdownExporter {
             excerpt.push(row.kind.prefix());
             excerpt.push_str(&row.text);
             excerpt.push('\n');
+            if row.missing_newline {
+                excerpt.push_str("\\ No newline at end of file\n");
+            }
         }
         excerpt
     }
@@ -172,9 +192,20 @@ fn format_span((first, last): (u32, u32)) -> String {
 
 fn write_outdated_anchor(output: &mut String, range: LineRange) {
     output.push_str(&format!(
-        "- Anchor: outdated (file {}, rows {}-{})\n\n",
+        "- Anchor: outdated (file {}, rows {}-{})\n",
         range.file_id.0, range.start.0, range.end.0
     ));
+}
+
+fn write_file_modes(output: &mut String, file: &DiffFile) {
+    match (file.old_mode, file.new_mode) {
+        (Some(old), Some(new)) if old != new => {
+            output.push_str(&format!("- Mode: {old:o} → {new:o}\n"));
+        }
+        (None, Some(new)) => output.push_str(&format!("- New mode: {new:o}\n")),
+        (Some(old), None) => output.push_str(&format!("- Old mode: {old:o}\n")),
+        _ => {}
+    }
 }
 
 fn fenced(language: &str, body: &str) -> String {

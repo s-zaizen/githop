@@ -79,6 +79,7 @@ impl std::error::Error for SnapshotReplacementError {}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionValidationError {
     DuplicateFileId(FileId),
+    NonTextFileHasRows(FileId),
     DuplicateHunkId(HunkId),
     DuplicateLineId(LineId),
     RowBeforeHunk(LineId),
@@ -316,6 +317,9 @@ fn validate_session_data(
     for file in &snapshot.files {
         if !file_ids.insert(file.id) {
             return Err(SessionValidationError::DuplicateFileId(file.id));
+        }
+        if !file.content.is_text() && !file.rows.is_empty() {
+            return Err(SessionValidationError::NonTextFileHasRows(file.id));
         }
         let mut active_hunk = None;
         for row in &file.rows {

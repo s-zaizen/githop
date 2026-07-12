@@ -1,5 +1,6 @@
 use super::*;
 use crate::fixtures;
+use crate::model::DiffContent;
 
 fn session() -> ReviewSession {
     let (snapshot, review) = fixtures::demo();
@@ -26,6 +27,22 @@ fn stale_state_belongs_to_the_immutable_review_session() {
         .expect("fixture keeps one snapshot identity");
     assert!(!session.is_snapshot_stale());
     assert_eq!(session.selected_file_id(), Some(FileId(0)));
+}
+
+#[test]
+fn validation_rejects_line_rows_on_non_text_content() {
+    let (mut snapshot, review) = fixtures::demo();
+    snapshot.files[0].content = DiffContent::Binary {
+        old_bytes: Some(128),
+        new_bytes: Some(256),
+        old_digest: Some("old".into()),
+        new_digest: Some("new".into()),
+    };
+
+    assert_eq!(
+        ReviewSession::new(snapshot, review).err(),
+        Some(SessionValidationError::NonTextFileHasRows(FileId(0)))
+    );
 }
 
 #[test]

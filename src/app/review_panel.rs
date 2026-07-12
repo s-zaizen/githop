@@ -323,7 +323,11 @@ impl ReviewPanelState {
         has_dirty_draft: bool,
         exporter: &'a MarkdownExporter,
     ) -> Element<'a, Message> {
-        let markdown = exporter.render(session.snapshot(), session.review());
+        let markdown = exporter.render(
+            session.snapshot(),
+            session.review(),
+            session.is_snapshot_stale(),
+        );
         let has_comments = !session.comments().is_empty();
         let can_copy = has_comments && !has_dirty_draft;
         let file_count = session
