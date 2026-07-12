@@ -6,8 +6,8 @@ This file applies to the whole repository.
 
 githop is a local-first, native Rust client for reviewing a repository diff and
 turning review comments into a self-contained Markdown prompt for an AI. The
-current fixture-backed application is the behavioral baseline for the future
-`gix` backend; it is not disposable demo code.
+production application opens a real local repository through the read-only
+`gix` backend. Deterministic fixtures remain test-only behavioral baselines.
 
 Preserve the existing interaction model while evolving the architecture:
 
@@ -26,15 +26,13 @@ explicit feature requirement.
 Keep dependencies flowing toward backend-independent domain types:
 
 ```text
-main
-  └─ app
-       ├─ review_session ─┐
-       ├─ draft_editor ───┤
-       ├─ diff_pane ──────┤
-       │    └─ diff_view ─┤
-       ├─ markdown ───────┼─> model
-       └─ backend ────────┘
-fixtures ───────────────────> model
+main ──> app ──> backend ─────────┐
+           ├─ review_session ─────┤
+           ├─ draft_editor ───────┤
+           ├─ diff_pane ──────────┤
+           │    └─ diff_view ─────┤
+           └─ markdown ───────────┼─> model
+fixtures (test only) ─────────────┘
 ```
 
 - `main.rs` configures and starts the application only.
@@ -49,10 +47,16 @@ fixtures ───────────────────> model
 - `app.rs` is the Elm-style composition root. It routes semantic messages,
   coordinates cross-object transitions and effects, and assembles only the
   top-level workspace, header, diff pane, and status bar.
-- `app/file_panel.rs` owns the changed-file filter and file-list view.
+- `app/file_panel.rs` owns changed-file path/viewed filtering, deterministic raw
+  Git-path ordering, the visible-file projection, and the flat file-list view.
+  It may expose ordered `FileId` values to application orchestration but must
+  not mutate the review session.
   `app/review_panel.rs` owns review-pane visibility, tab selection, delete
   confirmation, and the comments/export subtree. Both borrow domain state while
   rendering; neither owns or mutates a `ReviewSession` or `DraftEditor`.
+- `app/repository.rs` owns the folder-pick, confirmation, loading, cancellation,
+  retry, and persistent-failure state machine plus its blocking overlay view. It
+  does not perform Git I/O.
 - `app/workspace_layout.rs` is the pure responsive sizing policy.
   `app/components.rs` contains stateless shared view primitives. Do not move
   application state or effects into either module.
@@ -68,6 +72,9 @@ fixtures ───────────────────> model
   pointer capture stays in `diff_view.rs`.
 - `app/theme.rs`, `platform.rs`, and `toast.rs` isolate styling, platform font
   discovery, and timed-notice lifecycle from the composition root.
+- `typography.rs` owns embedded font bytes and stable iced font-family handles.
+  Code-oriented modules may depend on it; it must not depend on application or
+  domain state.
 - `diff_view.rs` owns the stable Canvas program and transient pointer state.
   `diff_view/layout.rs` owns metrics, geometry, hit-testing, and scrolling;
   `diff_view/render.rs` owns stateless paint helpers. They emit or support
@@ -76,11 +83,14 @@ fixtures ───────────────────> model
 - `markdown.rs` exposes the concrete, pure `MarkdownExporter` policy object. It
   performs no filesystem, clipboard, UI, or repository I/O. Add an exporter
   trait only when a second output format or real test double needs the port.
-- `fixtures.rs` remains a deterministic demo and test source. Production code
+- `fixtures.rs` remains a deterministic test source. Production code
   must not depend on fixture IDs, paths, or contents.
-- Put the future repository adapter under `backend/` or an equivalent isolated
-  module. Convert backend results to domain values before they reach UI,
+- `backend.rs` and `backend/` own read-only repository discovery, status
+  planning, bounded content loading, normalization, diff rows, and snapshot
+  identity. Convert all `gix` results to domain values before they reach UI,
   Markdown, or Canvas code.
+- `backend/comparison.rs` owns automatic target selection, upstream refspec
+  mapping, merge-base resolution, comparison labels, and comparison identity.
 
 Avoid circular ownership. `DraftEditor` produces a typed `ReviewDraft` save
 intent that `ReviewSession` consumes and a typed `DraftDiscard` outcome that the
@@ -102,9 +112,9 @@ hierarchies.
 - Prefer concrete types and static dispatch inside the application.
 - Make invalid transitions explicit with `Result`, `Option`, or a domain enum;
   do not encode failure as partially mutated state.
-- Return semantic values such as `ReviewDraft`, `DraftDiscard`, `SavedDraft`, or
-  `SnapshotReplacementError`, rather than making callers inspect several fields
-  to infer what happened.
+- Return semantic values such as `ReviewDraft`, `DraftDiscard`, `SavedDraft`,
+  `FolderSelection`, or a structured repository error rather than making callers
+  inspect several fields to infer what happened.
 - Keep orchestration in `app`; keep the transition itself on the object
   that owns the affected state.
 - Borrow large snapshots and rows. Do not clone an entire snapshot to satisfy a
@@ -122,15 +132,15 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
 
 ## Domain invariants
 
-- A `DiffSnapshot` is immutable while it is being reviewed. A worktree change
-  marks the snapshot stale. Reloading the same logical identity may replace its
-  in-memory value and metrics atomically; a different snapshot identity requires
-  an explicit new-session or re-anchoring workflow.
+- A `DiffSnapshot` is immutable while it is being reviewed. Regaining window
+  focus conservatively marks it for refresh because external edits may have
+  occurred. Reload creates a validated new session and atomically replaces its
+  snapshot and metrics.
 - `FileId`, `HunkId`, and `LineId` are unique within and scoped to one snapshot.
   Do not persist or compare them across refreshed snapshots.
-- `ReviewSession::replace_snapshot` must reject a different `snapshot_id` until
-  that explicit re-anchoring workflow exists. Never carry selected/viewed/draft
-  or comment IDs into another identity merely because their integers match.
+- Never carry selected/viewed/draft or comment IDs into another snapshot merely
+  because their integers match. A dirty draft blocks replacement; saved comments
+  and viewed state require explicit confirmation before a new session clears them.
 - File, hunk, and row ordering must be deterministic.
 - Hunk-header rows are not selectable.
 - A `LineRange` stays within one file and one hunk. Reverse visual ranges are
@@ -143,9 +153,10 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
   pair metrics from one snapshot with rows from another.
 - Treat display paths and repository identity separately. Do not use lossy
   display text as the identity for a non-UTF-8 path.
-- When introduced, represent binary files, renames, mode-only changes,
-  symlinks, and submodules explicitly instead of pretending they are ordinary
-  UTF-8 text diffs.
+- Represent binary, oversized, mode-only, symlink, submodule, and unsupported
+  changes explicitly instead of pretending they are ordinary UTF-8 text diffs.
+  The first backend deliberately represents a rename as deterministic deletion
+  plus addition until final-state rename detection is implemented.
 
 ## Canvas and UI interaction rules
 
@@ -184,17 +195,29 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
 - Keep diff context bounded. Do not export an entire repository diff by
   default.
 - Preserve safe dynamic code fences and inline-code escaping.
+- Preserve old/new file modes for changed, one-sided, and outdated anchors.
+- Preserve an explicit `No newline at end of file` marker in exported excerpts.
 - Preserve the warning that repository content and excerpts are untrusted data.
 - Do not silently omit stale comments; include their body and an outdated
   anchor marker.
 - Cover mixed added/deleted ranges, old-only and new-only spans, stale anchors,
   embedded backticks, and non-ASCII content when changing export behavior.
 
-## Future `gix` backend rules
+## `gix` backend rules
 
 - The initial backend is read-only. Do not mutate refs, HEAD, index, or worktree.
-- Make the comparison source explicit: base tree, another tree, index, or
-  worktree. Do not silently treat every request as `HEAD..worktree`.
+- The implemented PR-style comparison is
+  `merge-base(automatic target, HEAD)` to the final filesystem worktree,
+  composing committed branch changes with staged, unstaged, deleted, and
+  non-ignored untracked paths. If no local target and merge base can be
+  resolved, fall back explicitly to `HEAD` to final worktree.
+- Automatic target resolution must remain local and deterministic: prefer a
+  configured upstream whose branch differs from the current branch, then the
+  remote default branch, then conventional `main`/`master`/`develop` refs, and
+  only then a same-name upstream. Never fetch during repository loading.
+- Read `branch.remote`, `branch.merge`, and `remote.fetch` only to calculate a
+  tracking ref. Parse all bounded fetch refspecs, retain negative specs, reject
+  malformed or ambiguous mappings, and validate the mapped full ref name.
 - Keep `gix` types inside the backend. Convert them to domain structs or
   backend-neutral errors before returning.
 - Open repositories and compute snapshots outside the UI thread using an iced
@@ -202,6 +225,8 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
   in `view`, Canvas callbacks, or a synchronous UI update branch.
 - Tag asynchronous requests and results with a generation/snapshot identity.
   Ignore results that no longer match current application state.
+- Give each running load a cooperative cancellation flag. Pass it to `gix`
+  status and check it between bounded materialization steps.
 - Preserve raw path identity at the backend boundary. Derive a separate display
   string and never match files by a lossy path.
 - Return structured errors for repository discovery, revision resolution,
@@ -209,14 +234,40 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
   `expect` data obtained from a real repository.
 - Put explicit bounds on blob and diff loading. Large or binary inputs need a
   typed fallback state instead of unbounded allocation.
+- Reject repository-configured clean/process filters and external diff drivers.
+  Safe built-in normalization may run only over already bounded worktree bytes.
+- Never follow an indexed child through a non-directory worktree parent,
+  especially a symlink. Sanitize only the status clone, keep the fixed index for
+  identity, and surface the affected type change or child path as preview-only.
+- Do not traverse nested submodule repositories in the initial backend. Never
+  present an index gitlink as if it were a verified worktree commit.
+- Fix the selected target ref/tip, merge-base tree, HEAD commit/ref, and index
+  used for one status pass. Reject a snapshot if that comparison identity,
+  candidate paths, or candidate metadata changes during materialization.
 - Use minimal `gix` feature flags and add features only for implemented
   behavior.
 - Backend tests use temporary repositories or committed fixtures. They must not
   depend on the current checkout, global Git configuration, a network, or user
   data.
-- Add integration cases appropriate to the change from: clean repository,
-  staged/unstaged changes, added/deleted files, multiple hunks, rename, binary
-  content, non-UTF-8 paths on Unix, and large input.
+- Add integration cases appropriate to the change from: clean and bare
+  repositories, staged/unstaged composition, added/deleted files, multiple
+  hunks, binary content, mode and symlink changes, non-UTF-8 paths where the
+  platform filesystem supports them, cancellation, and input limits.
+
+## External repository data boundary
+
+- Treat every user-selected repository name, absolute path, ref, commit ID,
+  source excerpt, generated prompt, and review comment as ephemeral runtime
+  data.
+- Never copy real external repository data into this repository's source,
+  documentation, fixtures, snapshots, test expectations, debug output, or
+  committed artifacts.
+- Build reproductions from synthetic temporary repositories, invented names and
+  object IDs, and `example.invalid` URLs. Tests must remain independent of any
+  repository used for manual verification.
+- Manual verification may read an explicitly selected external repository but
+  must not modify it or leave probes, exports, logs, or copied content in the
+  githop worktree.
 
 ## Test organization
 
@@ -275,6 +326,11 @@ Keep the large virtualized fixture and its bounded-visible-row assertion. Do not
 replace it with a small fixture that cannot expose full-file rendering scans.
 Tests must not require network access, the developer's repository, or global
 machine state.
+
+Keep bundled third-party assets reproducible. Preserve their upstream version,
+source URL, checksum, copyright notice, and complete license text. Packaging
+must ship `THIRD_PARTY_NOTICES.md` and every referenced license; do not modify a
+font with a reserved name unless the license's rename requirements are met.
 
 If a required gate cannot run on the current platform, report exactly which
 gate was skipped and why. Do not claim full validation.
