@@ -7,11 +7,18 @@ description = "A lightweight, local-first code review client"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+gix = { version = "=0.85.0", default-features = false, features = ["parallel", "revision", "sha1", "sha256", "status"] }
 iced = { version = "=0.14.0", default-features = false, features = ["canvas", "fira-sans", "tokio", "wgpu"] }
+rfd = "=0.17.2"
+tokio = { version = "=1.52.3", features = ["rt"] }
 unicode-width = "0.2.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 iced = { version = "=0.14.0", default-features = false, features = ["wayland", "x11"] }
+
+[dev-dependencies]
+gix = { version = "=0.85.0", default-features = false, features = ["tree-editor"] }
+tempfile = "=3.27.0"
 
 [profile.release]
 lto = "thin"

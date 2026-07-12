@@ -1,6 +1,7 @@
 #![warn(clippy::all)]
 
 mod app;
+mod backend;
 mod diff_view;
 mod draft_editor;
 mod fixtures;
