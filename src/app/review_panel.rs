@@ -90,47 +90,47 @@ impl ReviewPanelState {
     ) -> Element<'a, Message> {
         let draft = draft_editor.active_view();
         let has_dirty_draft = draft.as_ref().is_some_and(|draft| draft.is_dirty);
-        let close = button("×")
-            .padding([3, 8])
+        let close = button(text("×").size(15))
+            .padding([6, 8])
             .style(button::text)
             .on_press_maybe((!has_dirty_draft).then_some(Message::CloseReview));
         let header = row![
-            text("Review").size(16).color(FOREGROUND),
+            text("Review").size(15).color(FOREGROUND),
             has_dirty_draft.then(|| badge("Draft", COMMENT)),
             Space::new().width(Length::Fill),
             close,
         ]
         .align_y(Alignment::Center)
-        .spacing(8);
+        .spacing(7);
 
         let active_tab = self.tab;
         let tabs = row![
             button(text(format!("Comments  {}", session.comments().len())))
                 .width(Length::Fill)
-                .padding([8, 10])
+                .padding([7, 8])
                 .style(move |theme, status| {
                     tab_button_style(theme, status, active_tab == ReviewTab::Comments)
                 })
                 .on_press(Message::OpenComments),
             button("AI Prompt")
                 .width(Length::Fill)
-                .padding([8, 10])
+                .padding([7, 8])
                 .style(move |theme, status| {
                     tab_button_style(theme, status, active_tab == ReviewTab::Export)
                 })
                 .on_press(Message::OpenExport),
         ]
-        .spacing(6);
+        .spacing(5);
 
         let content = match self.tab {
             ReviewTab::Comments => self.comments_panel(session, draft, diff_pane),
             ReviewTab::Export => self.export_panel(session, has_dirty_draft, exporter),
         };
 
-        container(column![header, tabs, content].spacing(10))
+        container(column![header, tabs, content].spacing(8))
             .width(width)
             .height(Length::Fill)
-            .padding(10)
+            .padding(8)
             .style(panel_style)
             .into()
     }
@@ -177,15 +177,15 @@ impl ReviewPanelState {
                     text_editor(active.content)
                         .id(COMMENT_EDITOR_ID)
                         .placeholder("What should the AI change or verify?")
-                        .height(120)
-                        .padding(9)
+                        .height(108)
+                        .padding(8)
                         .size(13)
                         .on_action(Message::DraftAction)
                         .key_binding(draft_key_binding)
                         .style(editor_style),
                     row![
                         button("Cancel")
-                            .padding([6, 9])
+                            .padding([5, 8])
                             .style(subtle_button)
                             .on_press(Message::CancelDraft),
                         text("⌘/Ctrl + Enter").size(10).color(MUTED),
@@ -195,16 +195,16 @@ impl ReviewPanelState {
                         } else {
                             "Add comment"
                         })
-                        .padding([7, 11])
+                        .padding([6, 10])
                         .style(accent_button)
                         .on_press_maybe(active.can_save.then_some(Message::SaveDraft)),
                     ]
                     .align_y(Alignment::Center)
-                    .spacing(8),
+                    .spacing(7),
                 ]
-                .spacing(7),
+                .spacing(6),
             )
-            .padding(11)
+            .padding(9)
             .style(accent_card_style)
             .into()
         } else {
@@ -217,7 +217,7 @@ impl ReviewPanelState {
                 ]
                 .spacing(4),
             )
-            .padding(10)
+            .padding(8)
             .style(accent_soft_style)
             .into()
         };
@@ -235,14 +235,14 @@ impl ReviewPanelState {
                 "Select one or more diff lines to start a review.",
             )
         } else {
-            let mut cards = column![].spacing(7);
+            let mut cards = column![].spacing(6);
             for comment in session.comments() {
                 cards = cards.push(self.comment_card(session, comment, editing_comment, diff_pane));
             }
             cards.into()
         };
 
-        scrollable(column![draft, saved_heading, saved].spacing(10))
+        scrollable(column![draft, saved_heading, saved].spacing(8))
             .id(COMMENTS_SCROLL_ID)
             .height(Length::Fill)
             .width(Length::Fill)
@@ -311,9 +311,9 @@ impl ReviewPanelState {
                 text(&comment.body).size(12).color(FOREGROUND),
                 delete_controls,
             ]
-            .spacing(6),
+            .spacing(5),
         )
-        .padding(10)
+        .padding(8)
         .style(move |_theme| comment_card_style(focused))
         .into()
     }
@@ -364,13 +364,13 @@ impl ReviewPanelState {
                 ]
                 .spacing(5),
             )
-            .padding(10)
+            .padding(8)
             .style(warning_style)
         });
 
         let actions = row![
             button("Copy AI Prompt")
-                .padding([8, 12])
+                .padding([7, 10])
                 .style(accent_button)
                 .on_press_maybe(can_copy.then_some(Message::CopyMarkdown)),
             Space::new().width(Length::Fill),
@@ -390,16 +390,11 @@ impl ReviewPanelState {
                 .size(10)
                 .color(MUTED),
         ]
-        .spacing(9);
+        .spacing(7);
 
         let preview: Element<'_, Message> = if has_comments {
-            let content = container(
-                text(markdown)
-                    .font(CODE_FONT)
-                    .size(10)
-                    .color(FOREGROUND),
-            )
-            .padding(9);
+            let content =
+                container(text(markdown).font(CODE_FONT).size(11).color(FOREGROUND)).padding(8);
             scrollable::Scrollable::with_direction(
                 content,
                 scrollable::Direction::Both {
@@ -419,7 +414,7 @@ impl ReviewPanelState {
         };
 
         column![warning, actions, stats, preview]
-            .spacing(9)
+            .spacing(8)
             .height(Length::Fill)
             .into()
     }

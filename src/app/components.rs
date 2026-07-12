@@ -86,7 +86,7 @@ pub(super) fn badge<'a, Message: 'a>(
     color: Color,
 ) -> Element<'a, Message> {
     container(text(label.into()).size(10).color(color))
-        .padding([3, 7])
+        .padding([2, 6])
         .style(move |_theme| badge_style(color))
         .into()
 }
@@ -104,7 +104,8 @@ pub(super) fn empty_state<'a, Message: 'a>(
         .spacing(5),
     )
     .width(Length::Fill)
-    .padding([24, 12])
+    .max_width(420)
+    .padding([20, 10])
     .center_x(Length::Fill)
     .style(surface_style)
     .into()

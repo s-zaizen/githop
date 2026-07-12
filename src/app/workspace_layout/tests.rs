@@ -35,10 +35,30 @@ fn minimum_workspace_keeps_a_wide_diff_canvas() {
     let layout = WorkspaceLayout::for_width(COMPACT_WORKSPACE_WIDTH, true);
     let diff_canvas = layout.diff_panel - 2.0 * DIFF_PANEL_PADDING;
 
-    assert!(layout.diff_panel >= 528.0);
-    assert!(diff_canvas >= 512.0);
-    assert_eq!(layout.file_path_columns, 21);
-    assert_eq!(layout.diff_path_columns, 36);
+    assert_eq!(layout.file_panel, 220.0);
+    assert_eq!(layout.review_panel, 304.0);
+    assert_eq!(layout.diff_panel, 556.0);
+    assert_eq!(diff_canvas, 544.0);
+    assert_eq!(layout.file_path_columns, 20);
+    assert_eq!(layout.diff_path_columns, 41);
+}
+
+#[test]
+fn comfortable_workspace_prioritizes_the_diff_canvas() {
+    let layout = WorkspaceLayout::for_width(COMFORTABLE_WORKSPACE_WIDTH, true);
+
+    assert_eq!(layout.file_panel, 256.0);
+    assert_eq!(layout.review_panel, 360.0);
+    assert_eq!(layout.diff_panel, 824.0);
+    assert_eq!(layout.file_path_columns, 25);
+    assert_eq!(layout.diff_path_columns, 73);
+}
+
+#[test]
+fn default_window_is_compact_without_starving_the_diff() {
+    let layout = WorkspaceLayout::for_width(DEFAULT_WORKSPACE_WIDTH, true);
+    assert!(layout.diff_panel >= 760.0);
+    assert!(layout.compact_labels);
 }
 
 #[test]

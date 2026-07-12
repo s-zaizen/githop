@@ -23,7 +23,8 @@ use self::review_panel::{COMMENT_EDITOR_ID, COMMENTS_SCROLL_ID, ReviewPanelState
 use self::theme::*;
 use self::toast::ToastState;
 use self::workspace_layout::{
-    COMFORTABLE_WORKSPACE_WIDTH, COMPACT_WORKSPACE_WIDTH, DIFF_PANEL_PADDING, WorkspaceLayout,
+    COMPACT_WORKSPACE_WIDTH, DEFAULT_WORKSPACE_HEIGHT, DEFAULT_WORKSPACE_WIDTH, DIFF_PANEL_PADDING,
+    MIN_WORKSPACE_HEIGHT, STATUS_BAR_HEIGHT, TOP_BAR_HEIGHT, WorkspaceLayout,
 };
 
 use crate::diff_view::{self, DiffEvent};
@@ -79,8 +80,8 @@ pub(super) fn run() -> iced::Result {
         .theme(Theme::Dark)
         .subscription(GithopApp::subscription)
         .window(window::Settings {
-            size: Size::new(COMFORTABLE_WORKSPACE_WIDTH, 900.0),
-            min_size: Some(Size::new(COMPACT_WORKSPACE_WIDTH, 680.0)),
+            size: Size::new(DEFAULT_WORKSPACE_WIDTH, DEFAULT_WORKSPACE_HEIGHT),
+            min_size: Some(Size::new(COMPACT_WORKSPACE_WIDTH, MIN_WORKSPACE_HEIGHT)),
             position: window::Position::Centered,
             ..Default::default()
         })
@@ -488,7 +489,7 @@ impl GithopApp {
             container(notice)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding(iced::Padding::default().bottom(38))
+                .padding(iced::Padding::default().bottom(34))
                 .align_x(iced::alignment::Horizontal::Center)
                 .align_y(iced::alignment::Vertical::Bottom)
                 .into()
@@ -504,16 +505,16 @@ impl GithopApp {
 
     fn top_bar(&self, compact_labels: bool) -> Element<'_, Message> {
         let snapshot = self.session.snapshot();
-        let logo = container(text("G").size(18).color(Color::WHITE))
-            .width(34)
-            .height(34)
+        let logo = container(text("G").size(17).color(Color::WHITE))
+            .width(30)
+            .height(30)
             .align_x(iced::alignment::Horizontal::Center)
             .align_y(iced::alignment::Vertical::Center)
             .style(logo_style);
 
         let identity = column![
-            text("githop").size(17).color(FOREGROUND),
-            text(&snapshot.repository).size(11).color(MUTED),
+            text("githop").size(16).color(FOREGROUND),
+            text(&snapshot.repository).size(10).color(MUTED),
         ]
         .spacing(1);
 
@@ -526,7 +527,7 @@ impl GithopApp {
             .align_y(Alignment::Center)
             .spacing(7),
         )
-        .padding([6, 10])
+        .padding([5, 8])
         .style(surface_style);
 
         let stale = self
@@ -543,7 +544,7 @@ impl GithopApp {
             } else {
                 "Reload demo"
             })
-            .padding([7, 11])
+            .padding([6, 9])
             .style(subtle_button)
             .on_press(Message::ToggleStale)
         } else {
@@ -552,7 +553,7 @@ impl GithopApp {
             } else {
                 "Simulate worktree change"
             })
-            .padding([7, 11])
+            .padding([6, 9])
             .style(subtle_button)
             .on_press(Message::ToggleStale)
         };
@@ -560,15 +561,15 @@ impl GithopApp {
         let controls = row![
             refresh_or_demo,
             button("AI Prompt")
-                .padding([7, 12])
+                .padding([6, 10])
                 .style(subtle_button)
                 .on_press(Message::OpenExport),
             button(text(format!("Review · {}", self.session.comments().len())))
-                .padding([7, 13])
+                .padding([6, 11])
                 .style(accent_button)
                 .on_press(Message::OpenComments),
         ]
-        .spacing(8)
+        .spacing(6)
         .align_y(Alignment::Center);
 
         container(
@@ -582,11 +583,11 @@ impl GithopApp {
                 controls,
             ]
             .align_y(Alignment::Center)
-            .spacing(11),
+            .spacing(9),
         )
-        .height(56)
+        .height(TOP_BAR_HEIGHT)
         .width(Length::Fill)
-        .padding([7, 10])
+        .padding([6, 8])
         .style(panel_style)
         .into()
     }
@@ -616,7 +617,7 @@ impl GithopApp {
         };
 
         let comment_count = self.session.comment_count_for(file.id);
-        let path = elided_label(file.display_path(), path_columns, 14.0);
+        let path = elided_label(file.display_path(), path_columns, 13.0);
         let next_unviewed_label = if compact_labels {
             "Next"
         } else {
@@ -641,12 +642,12 @@ impl GithopApp {
                 badge(file.status.badge(), status_color(file.status)),
                 path,
                 Space::new().width(Length::Fill),
-                text(format!("+{}", file.additions)).size(11).color(SUCCESS),
-                text(format!("−{}", file.deletions)).size(11).color(DANGER),
+                text(format!("+{}", file.additions)).size(10).color(SUCCESS),
+                text(format!("−{}", file.deletions)).size(10).color(DANGER),
                 (comment_count > 0).then(|| badge(comment_count_label(comment_count), COMMENT)),
             ]
             .align_y(Alignment::Center)
-            .spacing(9),
+            .spacing(7),
             row![
                 checkbox(self.session.is_viewed(file.id))
                     .label("Viewed")
@@ -654,16 +655,16 @@ impl GithopApp {
                     .size(15)
                     .spacing(7),
                 button(next_unviewed_label)
-                    .padding([4, 8])
+                    .padding([6, 8])
                     .style(subtle_button)
                     .on_press(Message::SelectNextUnviewed),
                 text("·").color(MUTED),
                 text(diff_hint).size(11).color(MUTED),
             ]
             .align_y(Alignment::Center)
-            .spacing(9),
+            .spacing(7),
         ]
-        .spacing(6);
+        .spacing(5);
 
         let selected_bounds = self
             .draft
@@ -686,7 +687,7 @@ impl GithopApp {
         )
         .map(Message::Diff);
 
-        container(column![header, rule::horizontal(1), diff].spacing(8))
+        container(column![header, rule::horizontal(1), diff].spacing(6))
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(DIFF_PANEL_PADDING)
@@ -710,11 +711,11 @@ impl GithopApp {
                     .color(MUTED),
             ]
             .align_y(Alignment::Center)
-            .spacing(9),
+            .spacing(8),
         )
-        .height(26)
+        .height(STATUS_BAR_HEIGHT)
         .width(Length::Fill)
-        .padding([3, 10])
+        .padding([2, 8])
         .style(panel_style)
         .into()
     }

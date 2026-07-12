@@ -65,7 +65,7 @@ fn left_release() -> canvas::Event {
 
 #[test]
 fn virtualizes_large_files_to_the_visible_window() {
-    let range = visible_range(6_000.0, 600.0, 12_001);
+    let range = visible_range(ROW_HEIGHT * 240.0, ROW_HEIGHT * 24.0, 12_001);
     assert!(range.len() <= 26);
     assert_eq!(range.start, 240);
 }

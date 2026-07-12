@@ -6,7 +6,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::model::{DiffFile, FileId, HunkId, LineId, LineKind};
 
-pub const ROW_HEIGHT: f32 = 25.0;
+pub const ROW_HEIGHT: f32 = 24.0;
 pub(super) const GUTTER_WIDTH: f32 = 32.0;
 pub(super) const OLD_LINE_X: f32 = 72.0;
 pub(super) const NEW_LINE_X: f32 = 118.0;
