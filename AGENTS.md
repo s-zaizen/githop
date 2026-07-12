@@ -220,16 +220,27 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
 
 ## Test organization
 
-- Keep test bodies out of production module files. A production module should
-  declare only `#[cfg(test)] mod tests;`; place its private-behavior tests in the
-  corresponding `tests.rs` child module (for example, `app.rs` uses
-  `app/tests.rs`, and `app/diff_pane.rs` uses `app/diff_pane/tests.rs`).
-- Child test modules may exercise private implementation boundaries through
+- Follow the official distinction in the
+  [Rust Book](https://doc.rust-lang.org/book/ch11-03-test-organization.html):
+  unit tests belong to the module they test and may use private interfaces;
+  integration tests are external crates and use only public interfaces.
+- Keep unit-test bodies separate from production files once they are more than
+  a trivial example. The production module declares only
+  `#[cfg(test)] mod tests;`, and Rust's normal module layout locates the child
+  file next to its owner: `src/model.rs` uses `src/model/tests.rs`, while
+  `src/app/file_panel.rs` uses `src/app/file_panel/tests.rs`.
+- Do not centralize private unit tests under `src/tests/` with custom `#[path]`
+  attributes. The standard module path keeps ownership visible and avoids
+  bespoke file resolution; see the
+  [Rust Reference](https://doc.rust-lang.org/reference/items/modules.html#module-source-filenames).
+- Reserve the repository-root `tests/` directory for Cargo integration-test
+  targets, as documented in the
+  [Cargo Book](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#tests).
+  Add them when a public library boundary or black-box executable behavior needs
+  coverage. This binary-only crate's private modules remain unit-tested under
+  `src/`.
+- Child unit-test modules may exercise private implementation boundaries through
   `use super::*`; do not make production items public only to support a test.
-- Put tests that need only the crate's public API under the repository-level
-  `tests/` directory once a library API exists. Keep reusable integration-test
-  support under `tests/support/` so Cargo does not treat each helper as a test
-  crate.
 - Keep small `#[cfg(test)]` accessors beside the state they expose when they
   avoid widening production visibility. Do not put test cases or large fixture
   bodies in production files.
