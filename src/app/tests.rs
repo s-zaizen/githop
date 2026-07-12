@@ -1,7 +1,14 @@
 use super::*;
 
 fn app() -> GithopApp {
-    GithopApp::boot().0
+    GithopApp::boot_demo().0
+}
+
+fn diff(event: DiffEvent) -> Message {
+    Message::Diff {
+        workspace_generation: 1,
+        event,
+    }
 }
 
 fn target(session: &ReviewSession, file_id: FileId, row: usize) -> LineRange {
@@ -24,7 +31,7 @@ fn diff_begin_discards_unsaved_draft_without_touching_saved_comments() {
 
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Begin {
+        diff(DiffEvent::Begin {
             file_id: next.file_id,
             hunk_id: next.hunk_id,
             line_id: next.start,
@@ -46,7 +53,7 @@ fn a_second_drag_replaces_the_first_and_selects_a_mixed_visual_range() {
     let first_end = target(&app.session, FileId(0), 2);
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Begin {
+        diff(DiffEvent::Begin {
             file_id: first_start.file_id,
             hunk_id: first_start.hunk_id,
             line_id: first_start.start,
@@ -55,20 +62,20 @@ fn a_second_drag_replaces_the_first_and_selects_a_mixed_visual_range() {
     );
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Drag {
+        diff(DiffEvent::Drag {
             target: Some((first_end.file_id, first_end.hunk_id, first_end.end)),
             hit_hunk_boundary: false,
             scroll_step: 0.0,
             viewport_height: 500.0,
         }),
     );
-    dispatch(&mut app, Message::Diff(DiffEvent::End));
+    dispatch(&mut app, diff(DiffEvent::End));
 
     let mixed_start = target(&app.session, FileId(0), 3);
     let mixed_end = target(&app.session, FileId(0), 5);
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Begin {
+        diff(DiffEvent::Begin {
             file_id: mixed_start.file_id,
             hunk_id: mixed_start.hunk_id,
             line_id: mixed_start.start,
@@ -77,14 +84,14 @@ fn a_second_drag_replaces_the_first_and_selects_a_mixed_visual_range() {
     );
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Drag {
+        diff(DiffEvent::Drag {
             target: Some((mixed_end.file_id, mixed_end.hunk_id, mixed_end.end)),
             hit_hunk_boundary: false,
             scroll_step: 0.0,
             viewport_height: 500.0,
         }),
     );
-    dispatch(&mut app, Message::Diff(DiffEvent::End));
+    dispatch(&mut app, diff(DiffEvent::End));
 
     let range = app.draft.anchor().expect("second range");
     assert_eq!((range.start, range.end), (mixed_start.start, mixed_end.end));
@@ -104,7 +111,7 @@ fn crossing_a_hunk_clamps_the_range_and_explains_how_to_continue() {
     let first_hunk_end = target(&app.session, FileId(0), 10);
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Begin {
+        diff(DiffEvent::Begin {
             file_id: start.file_id,
             hunk_id: start.hunk_id,
             line_id: start.start,
@@ -113,7 +120,7 @@ fn crossing_a_hunk_clamps_the_range_and_explains_how_to_continue() {
     );
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Drag {
+        diff(DiffEvent::Drag {
             target: Some((
                 first_hunk_end.file_id,
                 first_hunk_end.hunk_id,
@@ -142,18 +149,18 @@ fn cancelled_drags_ignore_late_auto_scroll_messages() {
     let epoch_before = app.diff_pane.drag_epoch();
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Begin {
+        diff(DiffEvent::Begin {
             file_id: start.file_id,
             hunk_id: start.hunk_id,
             line_id: start.start,
             viewport_height: 100.0,
         }),
     );
-    dispatch(&mut app, Message::Diff(DiffEvent::Cancel));
+    dispatch(&mut app, diff(DiffEvent::Cancel));
     let scroll_before = app.diff_pane.scroll_offsets().1;
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Drag {
+        diff(DiffEvent::Drag {
             target: None,
             hit_hunk_boundary: false,
             scroll_step: 100.0,
@@ -234,7 +241,7 @@ fn scroll_events_are_clamped_to_diff_bounds() {
     let mut app = app();
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Scroll {
+        diff(DiffEvent::Scroll {
             x: 1_000_000.0,
             y: 1_000_000.0,
             viewport_height: 300.0,
@@ -258,7 +265,7 @@ fn scroll_events_are_clamped_to_diff_bounds() {
 
     dispatch(
         &mut app,
-        Message::Diff(DiffEvent::Scroll {
+        diff(DiffEvent::Scroll {
             x: -1_000_000.0,
             y: -1_000_000.0,
             viewport_height: 300.0,
@@ -269,26 +276,459 @@ fn scroll_events_are_clamped_to_diff_bounds() {
 }
 
 #[test]
-fn viewed_stale_and_filter_messages_update_state() {
+fn file_panel_controls_update_presentation_without_changing_selection() {
     let mut app = app();
-    let comments_before = app.session.comments().len();
+    let selected = app.session.selected_file_id();
     dispatch(&mut app, Message::FileFilterChanged("markdown".into()));
+    dispatch(&mut app, Message::FileHideViewedChanged(true));
     dispatch(&mut app, Message::ToggleViewedCurrent);
-    dispatch(&mut app, Message::ToggleStale);
     assert_eq!(app.files.filter(), "markdown");
+    assert!(app.files.hide_viewed());
+    assert_eq!(app.session.selected_file_id(), selected);
     assert!(
         app.session
             .selected_file_id()
             .is_some_and(|id| app.session.is_viewed(id))
     );
-    assert!(app.session.is_snapshot_stale());
+}
 
-    dispatch(&mut app, Message::ToggleStale);
+#[test]
+fn next_unviewed_follows_the_fixed_raw_path_order() {
+    let mut app = app();
+
+    dispatch(&mut app, Message::SelectNextUnviewed);
+
+    assert_eq!(app.session.selected_file_id(), Some(FileId(3)));
+}
+
+#[test]
+fn next_unviewed_explains_when_hide_viewed_removes_every_file() {
+    let mut app = app();
+    for id in [FileId(0), FileId(1), FileId(2), FileId(3)] {
+        assert!(app.session.set_viewed(id, true));
+    }
+    dispatch(&mut app, Message::FileHideViewedChanged(true));
+
+    dispatch(&mut app, Message::SelectNextUnviewed);
+
+    assert_eq!(app.toast.message(), Some("All changed files are viewed"));
+    assert_eq!(app.session.selected_file_id(), Some(FileId(0)));
+}
+
+#[test]
+fn next_unviewed_explains_when_the_active_filter_has_no_files() {
+    let mut app = app();
+    dispatch(&mut app, Message::FileFilterChanged("no such file".into()));
+
+    dispatch(&mut app, Message::SelectNextUnviewed);
+
+    assert_eq!(app.toast.message(), Some("No matching files to review"));
+    assert_eq!(app.session.selected_file_id(), Some(FileId(0)));
+}
+
+#[test]
+fn production_boot_starts_without_a_repository() {
+    let app = GithopApp::boot().0;
+
+    assert!(app.repository_root.is_none());
+    assert!(app.session.snapshot().files.is_empty());
+    assert!(!app.review_panel.is_open());
+    assert_eq!(app.repository_load.view(), LoadView::Idle);
+}
+
+#[test]
+fn opening_is_blocked_by_a_dirty_draft() {
+    let mut app = app();
+    let anchor = target(&app.session, FileId(0), 1);
+    app.draft.start_new(anchor);
+    app.draft.replace_body("unsaved review");
+
+    dispatch(&mut app, Message::OpenRepository);
+
+    assert_eq!(app.repository_load.view(), LoadView::Idle);
+    assert_eq!(
+        app.toast.message(),
+        Some("Save or cancel the draft before changing repositories")
+    );
+}
+
+#[test]
+fn returning_to_a_loaded_window_marks_the_fixed_snapshot_for_refresh() {
+    let mut app = app();
     assert!(!app.session.is_snapshot_stale());
-    assert_eq!(app.session.comments().len(), comments_before);
+
+    dispatch(
+        &mut app,
+        Message::Event(Event::Window(window::Event::Focused)),
+    );
+
+    assert!(app.session.is_snapshot_stale());
+}
+
+#[test]
+fn focus_regain_is_not_lost_while_a_repository_overlay_is_open() {
+    let mut app = app();
+    app.repository_load.begin_pick();
+
+    dispatch(
+        &mut app,
+        Message::Event(Event::Window(window::Event::Focused)),
+    );
+
+    assert!(app.session.is_snapshot_stale());
+    assert!(matches!(app.repository_load.view(), LoadView::Picking));
+}
+
+#[test]
+fn cancelling_the_folder_picker_preserves_the_empty_workspace() {
+    let mut app = GithopApp::boot().0;
+    dispatch(&mut app, Message::OpenRepository);
+    let generation = app
+        .repository_load
+        .current_generation()
+        .expect("picker generation");
+
+    dispatch(
+        &mut app,
+        Message::FolderPicked {
+            generation,
+            path: None,
+        },
+    );
+
+    assert_eq!(app.repository_load.view(), LoadView::Idle);
+    assert!(app.repository_root.is_none());
+}
+
+#[test]
+fn saved_review_requires_confirmation_before_open_or_reload() {
+    let mut app = app();
+    let original_snapshot = app.session.snapshot().snapshot_id.clone();
+    dispatch(&mut app, Message::OpenRepository);
+    let generation = app
+        .repository_load
+        .current_generation()
+        .expect("picker generation");
+    let replacement = PathBuf::from("replacement");
+
+    dispatch(
+        &mut app,
+        Message::FolderPicked {
+            generation,
+            path: Some(replacement.clone()),
+        },
+    );
+    assert_eq!(
+        app.repository_load.view(),
+        LoadView::Confirming { path: &replacement }
+    );
+    dispatch(&mut app, Message::CancelRepositoryLoad);
+    assert_eq!(app.session.snapshot().snapshot_id, original_snapshot);
+
+    dispatch(&mut app, Message::ReloadRepository);
+    assert!(matches!(
+        app.repository_load.view(),
+        LoadView::Confirming { .. }
+    ));
+    dispatch(&mut app, Message::ConfirmRepositoryLoad);
+    assert!(matches!(
+        app.repository_load.view(),
+        LoadView::Loading { .. }
+    ));
+}
+
+#[test]
+fn loading_freezes_review_mutations() {
+    let mut app = GithopApp::boot().0;
+    let selection = app
+        .repository_load
+        .begin_reload(PathBuf::from("repo"), false);
+    assert!(matches!(selection, FolderSelection::Load { .. }));
+
+    dispatch(
+        &mut app,
+        Message::FileFilterChanged("must not apply".into()),
+    );
+    dispatch(&mut app, Message::FileHideViewedChanged(true));
+
+    assert_eq!(app.files.filter(), "");
+    assert!(!app.files.hide_viewed());
+}
+
+#[test]
+fn stale_load_result_cannot_replace_the_current_workspace() {
+    let mut app = GithopApp::boot().0;
+    let FolderSelection::Load {
+        generation: stale, ..
+    } = app
+        .repository_load
+        .begin_reload(PathBuf::from("stale"), false)
+    else {
+        panic!("load should start");
+    };
+    let current = app.repository_load.begin_pick();
+    let (snapshot, _) = fixtures::demo();
+
+    dispatch(
+        &mut app,
+        Message::RepositoryLoaded {
+            generation: stale,
+            result: Ok(LoadedRepository {
+                root: PathBuf::from("stale"),
+                snapshot,
+            }),
+        },
+    );
+
+    assert!(app.repository_root.is_none());
+    assert_eq!(app.repository_load.current_generation(), Some(current));
+}
+
+#[test]
+fn load_error_is_persistent_and_preserves_the_current_review() {
+    let mut app = app();
+    let original_snapshot = app.session.snapshot().snapshot_id.clone();
+    let FolderSelection::Load { generation, .. } = app
+        .repository_load
+        .begin_reload(PathBuf::from("broken"), false)
+    else {
+        panic!("load should start");
+    };
+
+    dispatch(
+        &mut app,
+        Message::RepositoryLoaded {
+            generation,
+            result: Err(RepositoryLoadError::Git {
+                stage: crate::backend::GitStage::Index,
+                message: "cannot read index".into(),
+            }),
+        },
+    );
+
+    assert_eq!(app.session.snapshot().snapshot_id, original_snapshot);
+    assert!(matches!(
+        app.repository_load.view(),
+        LoadView::Failed {
+            message: "index: cannot read index",
+            ..
+        }
+    ));
+
+    dispatch(&mut app, Message::FileFilterChanged("blocked".into()));
+    assert_eq!(app.files.filter(), "");
+}
+
+#[test]
+fn successful_load_atomically_resets_review_and_canvas_generation() {
+    let mut app = app();
+    let old_workspace_generation = app.workspace_generation;
+    let old_drag_epoch = app.diff_pane.drag_epoch();
+    let anchor = target(&app.session, FileId(0), 1);
+    app.draft.start_new(anchor);
+    app.files.set_filter("old filter".into());
+    app.files.set_hide_viewed(true);
+    app.review_panel
+        .request_delete(app.session.comments()[0].id);
+    let FolderSelection::Load { generation, .. } = app
+        .repository_load
+        .begin_reload(PathBuf::from("selected"), false)
+    else {
+        panic!("load should start");
+    };
+    let (snapshot, _) = fixtures::demo();
+    let snapshot_id = snapshot.snapshot_id.clone();
+    let loaded_root = PathBuf::from("canonical");
+
+    dispatch(
+        &mut app,
+        Message::RepositoryLoaded {
+            generation,
+            result: Ok(LoadedRepository {
+                root: loaded_root.clone(),
+                snapshot,
+            }),
+        },
+    );
+
+    assert_eq!(app.repository_root, Some(loaded_root));
+    assert_eq!(app.session.snapshot().snapshot_id, snapshot_id);
+    assert!(app.session.comments().is_empty());
+    assert!(app.session.review().viewed.is_empty());
+    assert!(!app.draft.is_active());
+    assert_eq!(app.files.filter(), "");
+    assert!(app.files.hide_viewed());
+    assert_eq!(app.review_panel.pending_delete(), None);
+    assert_ne!(app.workspace_generation, old_workspace_generation);
+    assert_ne!(app.diff_pane.drag_epoch(), old_drag_epoch);
+    assert_eq!(app.repository_load.view(), LoadView::Idle);
+}
+
+#[test]
+fn successful_clean_repository_has_no_selected_file() {
+    let mut app = GithopApp::boot().0;
+    let FolderSelection::Load { generation, .. } = app
+        .repository_load
+        .begin_reload(PathBuf::from("clean"), false)
+    else {
+        panic!("load should start");
+    };
+    let snapshot = DiffSnapshot {
+        repository: "clean".into(),
+        base: "HEAD".into(),
+        head: "Working Tree".into(),
+        snapshot_id: "worktree:clean".into(),
+        files: Vec::new(),
+    };
+
+    dispatch(
+        &mut app,
+        Message::RepositoryLoaded {
+            generation,
+            result: Ok(LoadedRepository {
+                root: PathBuf::from("canonical-clean"),
+                snapshot,
+            }),
+        },
+    );
+
+    assert!(app.repository_root.is_some());
+    assert!(app.session.snapshot().files.is_empty());
+    assert_eq!(app.session.selected_file_id(), None);
+    assert!(!app.review_panel.is_open());
+}
+
+#[test]
+fn preview_only_repository_closes_comments_but_can_be_marked_viewed() {
+    let mut app = GithopApp::boot().0;
+    let FolderSelection::Load { generation, .. } = app
+        .repository_load
+        .begin_reload(PathBuf::from("binary"), false)
+    else {
+        panic!("load should start");
+    };
+    let file_id = FileId(0);
+    let snapshot = DiffSnapshot {
+        repository: "binary".into(),
+        base: "HEAD".into(),
+        head: "Working Tree".into(),
+        snapshot_id: "worktree:binary".into(),
+        files: vec![crate::model::DiffFile {
+            id: file_id,
+            old_path: None,
+            new_path: Some("asset.bin".into()),
+            status: crate::model::FileStatus::Added,
+            content: crate::model::DiffContent::Binary {
+                old_bytes: None,
+                new_bytes: Some(3),
+                old_digest: None,
+                new_digest: Some("digest".into()),
+            },
+            old_mode: None,
+            new_mode: Some(0o100644),
+            language: "text",
+            additions: 0,
+            deletions: 0,
+            rows: Vec::new(),
+        }],
+    };
+
+    dispatch(
+        &mut app,
+        Message::RepositoryLoaded {
+            generation,
+            result: Ok(LoadedRepository {
+                root: PathBuf::from("canonical-binary"),
+                snapshot,
+            }),
+        },
+    );
+    dispatch(&mut app, Message::SetViewed(file_id, true));
+
+    assert!(!app.review_panel.is_open());
+    assert!(app.session.is_viewed(file_id));
+}
+
+#[test]
+fn an_empty_text_change_has_no_commentable_rows() {
+    let mut app = GithopApp::boot().0;
+    let FolderSelection::Load { generation, .. } = app
+        .repository_load
+        .begin_reload(PathBuf::from("empty"), false)
+    else {
+        panic!("load should start");
+    };
+    let (mut snapshot, _) = fixtures::demo();
+    snapshot.repository = "empty".into();
+    snapshot.snapshot_id = "worktree:empty".into();
+    snapshot.files.truncate(1);
+    let file = &mut snapshot.files[0];
+    file.old_path = None;
+    file.status = crate::model::FileStatus::Added;
+    file.old_mode = None;
+    file.additions = 0;
+    file.deletions = 0;
+    file.rows.clear();
+
+    dispatch(
+        &mut app,
+        Message::RepositoryLoaded {
+            generation,
+            result: Ok(LoadedRepository {
+                root: PathBuf::from("canonical-empty"),
+                snapshot,
+            }),
+        },
+    );
+
+    assert!(!app.review_panel.is_open());
     assert!(
         app.session
-            .selected_file_id()
-            .is_some_and(|id| app.diff_pane.metrics(id).is_some())
+            .selected_file()
+            .is_some_and(|file| !file.has_selectable_rows())
     );
+}
+
+#[test]
+fn late_canvas_event_from_the_previous_workspace_is_ignored() {
+    let mut app = app();
+    let old_generation = app.workspace_generation;
+    let FolderSelection::Load { generation, .. } = app
+        .repository_load
+        .begin_reload(PathBuf::from("selected"), false)
+    else {
+        panic!("load should start");
+    };
+    let (snapshot, _) = fixtures::demo();
+    let range = target(
+        &ReviewSession::new(snapshot.clone(), ReviewState::default()).expect("fixture snapshot"),
+        FileId(0),
+        1,
+    );
+    dispatch(
+        &mut app,
+        Message::RepositoryLoaded {
+            generation,
+            result: Ok(LoadedRepository {
+                root: PathBuf::from("canonical"),
+                snapshot,
+            }),
+        },
+    );
+
+    dispatch(
+        &mut app,
+        Message::Diff {
+            workspace_generation: old_generation,
+            event: DiffEvent::Begin {
+                file_id: range.file_id,
+                hunk_id: range.hunk_id,
+                line_id: range.start,
+                viewport_height: 500.0,
+            },
+        },
+    );
+
+    assert!(!app.draft.is_active());
+    assert!(!app.diff_pane.is_drag_active());
 }

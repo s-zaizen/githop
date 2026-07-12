@@ -20,7 +20,12 @@ pub(super) struct DiffPaneState {
 }
 
 impl DiffPaneState {
+    #[cfg(test)]
     pub(super) fn new(snapshot: &DiffSnapshot) -> Self {
+        Self::new_for_workspace(snapshot, 0)
+    }
+
+    pub(super) fn new_for_workspace(snapshot: &DiffSnapshot, workspace_generation: u64) -> Self {
         let mut state = Self {
             metrics: BTreeMap::new(),
             scroll_x: 0.0,
@@ -28,7 +33,9 @@ impl DiffPaneState {
             viewport_width: 0.0,
             viewport_height: 0.0,
             drag_active: false,
-            drag_epoch: 0,
+            // Leave ample room for local cancel/rebuild increments while making a
+            // newly loaded workspace invalidate transient state retained by Canvas.
+            drag_epoch: workspace_generation.wrapping_mul(1_u64 << 32),
             focused_comment: None,
         };
         state.rebuild_metrics(snapshot);

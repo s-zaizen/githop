@@ -50,32 +50,6 @@ impl std::fmt::Display for SaveDraftError {
 
 impl std::error::Error for SaveDraftError {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SnapshotReplacementError {
-    IdentityChanged {
-        current: String,
-        replacement: String,
-    },
-    InvalidData(SessionValidationError),
-}
-
-impl std::fmt::Display for SnapshotReplacementError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::IdentityChanged {
-                current,
-                replacement,
-            } => write!(
-                formatter,
-                "Cannot carry review anchors from snapshot {current} into {replacement}"
-            ),
-            Self::InvalidData(error) => error.fmt(formatter),
-        }
-    }
-}
-
-impl std::error::Error for SnapshotReplacementError {}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionValidationError {
     DuplicateFileId(FileId),
@@ -130,32 +104,6 @@ impl ReviewSession {
 
     pub fn mark_snapshot_stale(&mut self) {
         self.snapshot_stale = true;
-    }
-
-    /// Reloads data for the same logical snapshot identity.
-    ///
-    /// Carrying snapshot-scoped IDs into a different identity would silently attach
-    /// comments to unrelated lines, so callers must use a future explicit re-anchoring
-    /// workflow for that transition.
-    pub fn replace_snapshot(
-        &mut self,
-        snapshot: DiffSnapshot,
-    ) -> Result<(), SnapshotReplacementError> {
-        if snapshot.snapshot_id != self.snapshot.snapshot_id {
-            return Err(SnapshotReplacementError::IdentityChanged {
-                current: self.snapshot.snapshot_id.clone(),
-                replacement: snapshot.snapshot_id,
-            });
-        }
-        validate_session_data(&snapshot, &self.review)
-            .map_err(SnapshotReplacementError::InvalidData)?;
-        let previous_selection = self.selected_file;
-        self.snapshot = snapshot;
-        self.selected_file = previous_selection
-            .filter(|id| self.snapshot.file(*id).is_some())
-            .or_else(|| self.snapshot.files.first().map(|file| file.id));
-        self.snapshot_stale = false;
-        Ok(())
     }
 
     pub fn selected_file(&self) -> Option<&DiffFile> {

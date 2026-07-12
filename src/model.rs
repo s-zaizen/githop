@@ -425,6 +425,7 @@ pub struct ReviewState {
 }
 
 impl ReviewState {
+    #[cfg(test)]
     pub fn with_next_comment_id(next_comment_id: u64) -> Self {
         Self {
             next_comment_id,

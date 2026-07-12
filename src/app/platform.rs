@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 pub(super) fn load_cjk_font() -> Option<Vec<u8>> {
     [
         "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",
@@ -9,4 +11,15 @@ pub(super) fn load_cjk_font() -> Option<Vec<u8>> {
     ]
     .iter()
     .find_map(|path| std::fs::read(path).ok())
+}
+
+pub(super) async fn pick_repository(initial_directory: Option<PathBuf>) -> Option<PathBuf> {
+    let mut dialog = rfd::AsyncFileDialog::new().set_title("Open Git repository");
+    if let Some(directory) = initial_directory {
+        dialog = dialog.set_directory(directory);
+    }
+    dialog
+        .pick_folder()
+        .await
+        .map(|handle| handle.path().to_owned())
 }

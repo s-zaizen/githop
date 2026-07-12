@@ -16,17 +16,14 @@ fn starts_with_the_first_file_and_rejects_unknown_selection() {
 }
 
 #[test]
-fn stale_state_belongs_to_the_immutable_review_session() {
+fn a_new_session_becomes_stale_without_mutating_its_snapshot() {
     let mut session = session();
-    assert!(!session.is_snapshot_stale());
+    let snapshot_id = session.snapshot().snapshot_id.clone();
+
     session.mark_snapshot_stale();
+
     assert!(session.is_snapshot_stale());
-    let (replacement, _) = fixtures::demo();
-    session
-        .replace_snapshot(replacement)
-        .expect("fixture keeps one snapshot identity");
-    assert!(!session.is_snapshot_stale());
-    assert_eq!(session.selected_file_id(), Some(FileId(0)));
+    assert_eq!(session.snapshot().snapshot_id, snapshot_id);
 }
 
 #[test]
@@ -43,42 +40,6 @@ fn validation_rejects_line_rows_on_non_text_content() {
         ReviewSession::new(snapshot, review).err(),
         Some(SessionValidationError::NonTextFileHasRows(FileId(0)))
     );
-}
-
-#[test]
-fn rejects_carrying_snapshot_scoped_ids_into_another_identity() {
-    let mut session = session();
-    let original_id = session.snapshot().snapshot_id.clone();
-    let (mut replacement, _) = fixtures::demo();
-    replacement.snapshot_id = "different-generation".into();
-
-    let error = session
-        .replace_snapshot(replacement)
-        .expect_err("identity change needs explicit re-anchoring");
-    assert_eq!(
-        error,
-        SnapshotReplacementError::IdentityChanged {
-            current: original_id.clone(),
-            replacement: "different-generation".into(),
-        }
-    );
-    assert_eq!(session.snapshot().snapshot_id, original_id);
-}
-
-#[test]
-fn rejects_invalid_same_identity_replacements_without_mutating_the_session() {
-    let mut session = session();
-    let original_file_count = session.snapshot().files.len();
-    let (mut replacement, _) = fixtures::demo();
-    replacement.files.push(replacement.files[0].clone());
-
-    assert_eq!(
-        session.replace_snapshot(replacement),
-        Err(SnapshotReplacementError::InvalidData(
-            SessionValidationError::DuplicateFileId(FileId(0))
-        ))
-    );
-    assert_eq!(session.snapshot().files.len(), original_file_count);
 }
 
 #[test]
@@ -256,11 +217,6 @@ fn comment_id_exhaustion_is_reported_explicitly() {
         }),
         Err(SaveDraftError::CommentIdExhausted)
     );
-
-    let (replacement, _) = fixtures::demo();
-    session
-        .replace_snapshot(replacement)
-        .expect("ID exhaustion does not block same-identity reload");
 }
 
 #[test]

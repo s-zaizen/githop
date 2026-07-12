@@ -141,6 +141,9 @@ impl ReviewPanelState {
         active_draft: Option<ActiveDraftView<'a>>,
         diff_pane: &'a DiffPaneState,
     ) -> Element<'a, Message> {
+        let can_comment = session
+            .selected_file()
+            .is_some_and(crate::model::DiffFile::has_selectable_rows);
         let editing_comment = active_draft
             .as_ref()
             .and_then(|draft| draft.editing_comment);
@@ -207,11 +210,24 @@ impl ReviewPanelState {
             .padding(9)
             .style(accent_card_style)
             .into()
-        } else {
+        } else if can_comment {
             container(
                 column![
                     text("Comment on the diff").size(13).color(FOREGROUND),
                     text("Click any diff line for one line, or drag it for a range.")
+                        .size(10)
+                        .color(MUTED),
+                ]
+                .spacing(4),
+            )
+            .padding(8)
+            .style(accent_soft_style)
+            .into()
+        } else {
+            container(
+                column![
+                    text("Preview-only change").size(13).color(FOREGROUND),
+                    text("Line comments are unavailable; mark the file Viewed when reviewed.")
                         .size(10)
                         .color(MUTED),
                 ]
@@ -230,10 +246,14 @@ impl ReviewPanelState {
         .align_y(Alignment::Center);
 
         let saved: Element<'_, Message> = if session.comments().is_empty() {
-            empty_state(
-                "No comments yet",
-                "Select one or more diff lines to start a review.",
-            )
+            if can_comment {
+                empty_state(
+                    "No comments yet",
+                    "Select one or more diff lines to start a review.",
+                )
+            } else {
+                empty_state("No line comments", "This file has no selectable text diff.")
+            }
         } else {
             let mut cards = column![].spacing(6);
             for comment in session.comments() {
@@ -368,13 +388,18 @@ impl ReviewPanelState {
             .style(warning_style)
         });
 
+        let snapshot_badge = if session.is_snapshot_stale() {
+            badge("Refresh recommended", WARNING)
+        } else {
+            badge("Fixed snapshot", SUCCESS)
+        };
         let actions = row![
             button("Copy AI Prompt")
                 .padding([7, 10])
                 .style(accent_button)
                 .on_press_maybe(can_copy.then_some(Message::CopyMarkdown)),
             Space::new().width(Length::Fill),
-            badge("Fixed snapshot", SUCCESS),
+            snapshot_badge,
         ]
         .align_y(Alignment::Center);
 

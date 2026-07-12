@@ -4,6 +4,7 @@ mod app;
 mod backend;
 mod diff_view;
 mod draft_editor;
+#[cfg(test)]
 mod fixtures;
 mod markdown;
 mod model;
