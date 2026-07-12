@@ -15,9 +15,9 @@ mod theme;
 mod toast;
 mod workspace_layout;
 
-use self::components::{badge, comment_count_label, empty_state, path_label};
+use self::components::{badge, comment_count_label, elided_label, empty_state};
 use self::diff_pane::DiffPaneState;
-use self::file_panel::{ChangedFilesPanel, FILTER_ID};
+use self::file_panel::{ChangedFilesPanel, FILE_LIST_ID, FILTER_ID, FileNavigation};
 use self::platform::load_cjk_font;
 use self::review_panel::{COMMENT_EDITOR_ID, COMMENTS_SCROLL_ID, ReviewPanelState};
 use self::theme::*;
@@ -46,6 +46,7 @@ struct GithopApp {
 #[derive(Debug, Clone)]
 enum Message {
     FileFilterChanged(String),
+    FileHideViewedChanged(bool),
     SelectFile(FileId),
     SetViewed(FileId, bool),
     ToggleViewedCurrent,
@@ -117,7 +118,14 @@ impl GithopApp {
 
     fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::FileFilterChanged(value) => self.files.set_filter(value),
+            Message::FileFilterChanged(value) => {
+                self.files.set_filter(value);
+                return operation::snap_to(FILE_LIST_ID, operation::RelativeOffset::START);
+            }
+            Message::FileHideViewedChanged(hide_viewed) => {
+                self.files.set_hide_viewed(hide_viewed);
+                return operation::snap_to(FILE_LIST_ID, operation::RelativeOffset::START);
+            }
             Message::SelectFile(file_id) => self.select_file(file_id),
             Message::SetViewed(file_id, viewed) => {
                 self.session.set_viewed(file_id, viewed);
@@ -329,9 +337,28 @@ impl GithopApp {
     }
 
     fn select_next_unviewed(&mut self) {
-        match self.session.select_next_unviewed() {
+        let order = match self.files.navigation(&self.session) {
+            FileNavigation::Ordered(order) => order,
+            FileNavigation::NoPathMatches => {
+                self.set_toast("No matching files to review");
+                return;
+            }
+            FileNavigation::AllMatchingViewed => {
+                self.set_toast(if self.files.has_filter() {
+                    "All matching files are viewed"
+                } else {
+                    "All changed files are viewed"
+                });
+                return;
+            }
+        };
+        match self.session.select_next_unviewed_in(&order) {
             NextUnviewed::Selected(file_id) => self.select_file(file_id),
-            NextUnviewed::AllViewed => self.set_toast("All changed files are viewed"),
+            NextUnviewed::AllViewed => self.set_toast(if self.files.has_filter() {
+                "All matching files are viewed"
+            } else {
+                "All changed files are viewed"
+            }),
             NextUnviewed::CurrentRemainsUnviewed => {
                 self.set_toast("No other unviewed files; the current file is still unviewed");
             }
@@ -587,7 +614,7 @@ impl GithopApp {
         };
 
         let comment_count = self.session.comment_count_for(file.id);
-        let path = path_label(file.display_path(), path_columns, 14.0);
+        let path = elided_label(file.display_path(), path_columns, 14.0);
         let next_unviewed_label = if compact_labels {
             "Next"
         } else {

@@ -137,6 +137,24 @@ pub(super) fn subtle_button(_theme: &Theme, status: button::Status) -> button::S
     button_style(background, text, border(BORDER, 1.0, 6.0))
 }
 
+pub(super) fn toggle_button_style(
+    theme: &Theme,
+    status: button::Status,
+    selected: bool,
+) -> button::Style {
+    let mut style = subtle_button(theme, status);
+    if selected {
+        let background = match status {
+            button::Status::Hovered => Color::from_rgb8(38, 59, 96),
+            button::Status::Pressed => Color::from_rgb8(26, 43, 72),
+            button::Status::Disabled | button::Status::Active => ACCENT_SOFT,
+        };
+        style.background = Some(Background::Color(background));
+        style.border = border(ACCENT, 1.0, 6.0);
+    }
+    style
+}
+
 pub(super) fn file_button_style(
     _theme: &Theme,
     status: button::Status,

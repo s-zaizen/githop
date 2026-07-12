@@ -54,18 +54,18 @@ fn suffix_start_for_width(value: &str, max_columns: usize) -> usize {
     start
 }
 
-pub(super) fn path_label<'a, Message: 'a>(
-    path: &'a str,
+pub(super) fn elided_label<'a, Message: 'a>(
+    value: &'a str,
     max_columns: usize,
     size: f32,
 ) -> Element<'a, Message> {
     tooltip(
-        text(middle_elide(path, max_columns))
+        text(middle_elide(value, max_columns))
             .font(Font::MONOSPACE)
             .size(size)
             .color(FOREGROUND),
         container(
-            text(path)
+            text(value)
                 .font(Font::MONOSPACE)
                 .size(11)
                 .wrapping(text::Wrapping::WordOrGlyph)
