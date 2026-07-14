@@ -355,8 +355,8 @@ fn min_max(lines: impl Iterator<Item = u32>) -> Option<(u32, u32)> {
 #[derive(Clone, Debug)]
 pub struct DiffSnapshot {
     pub repository: String,
-    pub base: String,
-    pub head: String,
+    pub from_label: String,
+    pub to_label: String,
     pub snapshot_id: String,
     pub files: Vec<DiffFile>,
 }

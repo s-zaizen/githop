@@ -58,8 +58,8 @@ fixtures (test only) ─────────────┘
   confirmation, and the comments/export subtree. Both borrow domain state while
   rendering; neither owns or mutates a `ReviewSession` or `DraftEditor`.
 - `app/repository.rs` owns the folder-pick, confirmation, loading, cancellation,
-  retry, and persistent-failure state machine plus its blocking overlay view. It
-  does not perform Git I/O.
+  retry, comparison request, and persistent-failure state machine plus its
+  blocking overlay view. It does not perform Git I/O.
 - `app/workspace_layout.rs` is the pure responsive sizing policy.
   `app/components.rs` contains stateless shared view primitives. Do not move
   application state or effects into either module.
@@ -196,6 +196,9 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
 - Changed files are grouped by their full immediate-parent path. Do not render
   one row per directory component or add chevrons, descendant counters, or
   hidden-folder state; filtering rebuilds groups around matching files.
+- Do not wrap `pick_list` or another overlay-producing control in `tooltip`.
+  iced groups both overlays and paints the tooltip above the open menu. Keep
+  interactive controls to one overlay surface at a time.
 - Visible interaction changes require focused regression tests for the affected
   press/move/release, cursor, reverse/mixed range, wheel, focus, or cancellation
   path.

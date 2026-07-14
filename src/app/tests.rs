@@ -353,6 +353,101 @@ fn opening_is_blocked_by_a_dirty_draft() {
 }
 
 #[test]
+fn comparison_selection_uses_the_existing_review_replacement_guard() {
+    let mut app = app();
+    let comparison = ComparisonSelection::new(
+        ComparisonBranch::LocalBranch(RepoPath::from("refs/heads/topic")),
+        ComparisonPoint::Commit("0".repeat(40)),
+        ComparisonPoint::BranchTip,
+    );
+    drop(app.select_comparison(comparison.clone()));
+
+    assert!(matches!(
+        app.repository_load.view(),
+        LoadView::Confirming { .. }
+    ));
+    let (_, request) = app.repository_load.confirm().expect("comparison request");
+    assert_eq!(request.comparison(), &comparison);
+}
+
+#[test]
+fn selecting_the_current_branch_again_is_a_noop() {
+    let mut app = app();
+    let branch = app
+        .comparison
+        .selected_branch()
+        .expect("default branch option")
+        .clone();
+
+    dispatch(&mut app, Message::SelectComparisonBranch(branch));
+
+    assert_eq!(app.repository_load.view(), LoadView::Idle);
+}
+
+#[test]
+fn selecting_another_branch_resets_both_points_in_one_guarded_request() {
+    let mut app = app();
+    let comparison = ComparisonSelection::for_branch(ComparisonBranch::LocalBranch(
+        RepoPath::from("refs/heads/topic"),
+    ));
+
+    drop(app.select_comparison(comparison.clone()));
+
+    let (_, request) = app.repository_load.confirm().expect("branch request");
+    assert_eq!(request.comparison(), &comparison);
+}
+
+#[test]
+fn changing_either_point_preserves_the_branch_and_opposite_point() {
+    let mut from_app = app();
+    let from_selection = from_app
+        .comparison
+        .selection()
+        .with_a(ComparisonPoint::Commit("1".repeat(40)));
+    drop(from_app.select_comparison(from_selection.clone()));
+    let (_, from_request) = from_app
+        .repository_load
+        .confirm()
+        .expect("From comparison request");
+    assert_eq!(from_request.comparison(), &from_selection);
+    assert_eq!(from_selection.branch(), &ComparisonBranch::CheckedOut);
+    assert_eq!(from_selection.b(), Some(&ComparisonPoint::BranchTip));
+
+    let mut to_app = app();
+    let to_selection = to_app
+        .comparison
+        .selection()
+        .with_b(ComparisonPoint::Commit("0".repeat(40)));
+    drop(to_app.select_comparison(to_selection.clone()));
+    let (_, to_request) = to_app
+        .repository_load
+        .confirm()
+        .expect("To comparison request");
+    assert_eq!(to_request.comparison(), &to_selection);
+    assert_eq!(to_selection.branch(), &ComparisonBranch::CheckedOut);
+    assert_eq!(to_selection.a(), Some(&ComparisonPoint::BranchTip));
+}
+
+#[test]
+fn a_dirty_draft_blocks_comparison_selection() {
+    let mut app = app();
+    app.draft.start_new(target(&app.session, FileId(0), 1));
+    app.draft.replace_body("unsaved feedback");
+
+    drop(app.select_comparison(ComparisonSelection::new(
+        ComparisonBranch::LocalBranch(RepoPath::from("refs/heads/topic")),
+        ComparisonPoint::Commit("0".repeat(40)),
+        ComparisonPoint::BranchTip,
+    )));
+
+    assert_eq!(app.repository_load.view(), LoadView::Idle);
+    assert_eq!(
+        app.toast.message(),
+        Some("Save or cancel the draft before changing repositories")
+    );
+}
+
+#[test]
 fn returning_to_a_loaded_window_marks_the_fixed_snapshot_for_refresh() {
     let mut app = app();
     assert!(!app.session.is_snapshot_stale());
@@ -418,10 +513,10 @@ fn saved_review_requires_confirmation_before_open_or_reload() {
             path: Some(replacement.clone()),
         },
     );
-    assert_eq!(
+    assert!(matches!(
         app.repository_load.view(),
-        LoadView::Confirming { path: &replacement }
-    );
+        LoadView::Confirming { path, .. } if path == replacement
+    ));
     dispatch(&mut app, Message::CancelRepositoryLoad);
     assert_eq!(app.session.snapshot().snapshot_id, original_snapshot);
 
@@ -440,9 +535,11 @@ fn saved_review_requires_confirmation_before_open_or_reload() {
 #[test]
 fn loading_freezes_review_mutations() {
     let mut app = GithopApp::boot().0;
-    let selection = app
-        .repository_load
-        .begin_reload(PathBuf::from("repo"), false);
+    let selection = app.repository_load.begin_reload(
+        PathBuf::from("repo"),
+        ComparisonSelection::default(),
+        false,
+    );
     assert!(matches!(selection, FolderSelection::Load { .. }));
 
     dispatch(
@@ -460,9 +557,11 @@ fn stale_load_result_cannot_replace_the_current_workspace() {
     let mut app = GithopApp::boot().0;
     let FolderSelection::Load {
         generation: stale, ..
-    } = app
-        .repository_load
-        .begin_reload(PathBuf::from("stale"), false)
+    } = app.repository_load.begin_reload(
+        PathBuf::from("stale"),
+        ComparisonSelection::default(),
+        false,
+    )
     else {
         panic!("load should start");
     };
@@ -473,11 +572,11 @@ fn stale_load_result_cannot_replace_the_current_workspace() {
         &mut app,
         Message::RepositoryLoaded {
             generation: stale,
-            result: Ok(LoadedRepository {
+            result: Box::new(Ok(LoadedRepository {
                 root: PathBuf::from("stale"),
                 snapshot,
-                comparison: crate::backend::ComparisonCatalog::default(),
-            }),
+                comparison: ComparisonCatalog::default(),
+            })),
         },
     );
 
@@ -489,10 +588,11 @@ fn stale_load_result_cannot_replace_the_current_workspace() {
 fn load_error_is_persistent_and_preserves_the_current_review() {
     let mut app = app();
     let original_snapshot = app.session.snapshot().snapshot_id.clone();
-    let FolderSelection::Load { generation, .. } = app
-        .repository_load
-        .begin_reload(PathBuf::from("broken"), false)
-    else {
+    let FolderSelection::Load { generation, .. } = app.repository_load.begin_reload(
+        PathBuf::from("broken"),
+        ComparisonSelection::default(),
+        false,
+    ) else {
         panic!("load should start");
     };
 
@@ -500,10 +600,10 @@ fn load_error_is_persistent_and_preserves_the_current_review() {
         &mut app,
         Message::RepositoryLoaded {
             generation,
-            result: Err(RepositoryLoadError::Git {
+            result: Box::new(Err(RepositoryLoadError::Git {
                 stage: crate::backend::GitStage::Index,
                 message: "cannot read index".into(),
-            }),
+            })),
         },
     );
 
@@ -531,10 +631,11 @@ fn successful_load_atomically_resets_review_and_canvas_generation() {
     app.files.set_hide_viewed(true);
     app.review_panel
         .request_delete(app.session.comments()[0].id);
-    let FolderSelection::Load { generation, .. } = app
-        .repository_load
-        .begin_reload(PathBuf::from("selected"), false)
-    else {
+    let FolderSelection::Load { generation, .. } = app.repository_load.begin_reload(
+        PathBuf::from("selected"),
+        ComparisonSelection::default(),
+        false,
+    ) else {
         panic!("load should start");
     };
     let (snapshot, _) = fixtures::demo();
@@ -545,11 +646,11 @@ fn successful_load_atomically_resets_review_and_canvas_generation() {
         &mut app,
         Message::RepositoryLoaded {
             generation,
-            result: Ok(LoadedRepository {
+            result: Box::new(Ok(LoadedRepository {
                 root: loaded_root.clone(),
                 snapshot,
-                comparison: crate::backend::ComparisonCatalog::default(),
-            }),
+                comparison: ComparisonCatalog::default(),
+            })),
         },
     );
 
@@ -569,16 +670,17 @@ fn successful_load_atomically_resets_review_and_canvas_generation() {
 #[test]
 fn successful_clean_repository_has_no_selected_file() {
     let mut app = GithopApp::boot().0;
-    let FolderSelection::Load { generation, .. } = app
-        .repository_load
-        .begin_reload(PathBuf::from("clean"), false)
-    else {
+    let FolderSelection::Load { generation, .. } = app.repository_load.begin_reload(
+        PathBuf::from("clean"),
+        ComparisonSelection::default(),
+        false,
+    ) else {
         panic!("load should start");
     };
     let snapshot = DiffSnapshot {
         repository: "clean".into(),
-        base: "HEAD".into(),
-        head: "Working Tree".into(),
+        from_label: "HEAD".into(),
+        to_label: "Working Tree".into(),
         snapshot_id: "worktree:clean".into(),
         files: Vec::new(),
     };
@@ -587,11 +689,11 @@ fn successful_clean_repository_has_no_selected_file() {
         &mut app,
         Message::RepositoryLoaded {
             generation,
-            result: Ok(LoadedRepository {
+            result: Box::new(Ok(LoadedRepository {
                 root: PathBuf::from("canonical-clean"),
                 snapshot,
-                comparison: crate::backend::ComparisonCatalog::default(),
-            }),
+                comparison: ComparisonCatalog::default(),
+            })),
         },
     );
 
@@ -604,17 +706,18 @@ fn successful_clean_repository_has_no_selected_file() {
 #[test]
 fn preview_only_repository_closes_comments_but_can_be_marked_viewed() {
     let mut app = GithopApp::boot().0;
-    let FolderSelection::Load { generation, .. } = app
-        .repository_load
-        .begin_reload(PathBuf::from("binary"), false)
-    else {
+    let FolderSelection::Load { generation, .. } = app.repository_load.begin_reload(
+        PathBuf::from("binary"),
+        ComparisonSelection::default(),
+        false,
+    ) else {
         panic!("load should start");
     };
     let file_id = FileId(0);
     let snapshot = DiffSnapshot {
         repository: "binary".into(),
-        base: "HEAD".into(),
-        head: "Working Tree".into(),
+        from_label: "HEAD".into(),
+        to_label: "Working Tree".into(),
         snapshot_id: "worktree:binary".into(),
         files: vec![crate::model::DiffFile {
             id: file_id,
@@ -640,11 +743,11 @@ fn preview_only_repository_closes_comments_but_can_be_marked_viewed() {
         &mut app,
         Message::RepositoryLoaded {
             generation,
-            result: Ok(LoadedRepository {
+            result: Box::new(Ok(LoadedRepository {
                 root: PathBuf::from("canonical-binary"),
                 snapshot,
-                comparison: crate::backend::ComparisonCatalog::default(),
-            }),
+                comparison: ComparisonCatalog::default(),
+            })),
         },
     );
     dispatch(&mut app, Message::SetViewed(file_id, true));
@@ -656,10 +759,11 @@ fn preview_only_repository_closes_comments_but_can_be_marked_viewed() {
 #[test]
 fn an_empty_text_change_has_no_commentable_rows() {
     let mut app = GithopApp::boot().0;
-    let FolderSelection::Load { generation, .. } = app
-        .repository_load
-        .begin_reload(PathBuf::from("empty"), false)
-    else {
+    let FolderSelection::Load { generation, .. } = app.repository_load.begin_reload(
+        PathBuf::from("empty"),
+        ComparisonSelection::default(),
+        false,
+    ) else {
         panic!("load should start");
     };
     let (mut snapshot, _) = fixtures::demo();
@@ -678,11 +782,11 @@ fn an_empty_text_change_has_no_commentable_rows() {
         &mut app,
         Message::RepositoryLoaded {
             generation,
-            result: Ok(LoadedRepository {
+            result: Box::new(Ok(LoadedRepository {
                 root: PathBuf::from("canonical-empty"),
                 snapshot,
-                comparison: crate::backend::ComparisonCatalog::default(),
-            }),
+                comparison: ComparisonCatalog::default(),
+            })),
         },
     );
 
@@ -698,10 +802,11 @@ fn an_empty_text_change_has_no_commentable_rows() {
 fn late_canvas_event_from_the_previous_workspace_is_ignored() {
     let mut app = app();
     let old_generation = app.workspace_generation;
-    let FolderSelection::Load { generation, .. } = app
-        .repository_load
-        .begin_reload(PathBuf::from("selected"), false)
-    else {
+    let FolderSelection::Load { generation, .. } = app.repository_load.begin_reload(
+        PathBuf::from("selected"),
+        ComparisonSelection::default(),
+        false,
+    ) else {
         panic!("load should start");
     };
     let (snapshot, _) = fixtures::demo();
@@ -714,11 +819,11 @@ fn late_canvas_event_from_the_previous_workspace_is_ignored() {
         &mut app,
         Message::RepositoryLoaded {
             generation,
-            result: Ok(LoadedRepository {
+            result: Box::new(Ok(LoadedRepository {
                 root: PathBuf::from("canonical"),
                 snapshot,
-                comparison: crate::backend::ComparisonCatalog::default(),
-            }),
+                comparison: ComparisonCatalog::default(),
+            })),
         },
     );
 

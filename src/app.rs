@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use iced::keyboard::{self, key};
 use iced::widget::{
-    Space, button, column, container, opaque, operation, responsive, row, rule, stack, text,
-    text_editor,
+    Space, button, column, container, opaque, operation, pick_list, responsive, row, rule, stack,
+    text, text_editor,
 };
 use iced::{
     Alignment, Color, Element, Event, Font, Length, Size, Subscription, Task, Theme, time, window,
@@ -24,7 +24,7 @@ use self::file_panel::{ChangedFilesPanel, FILE_LIST_ID, FILTER_ID, FileNavigatio
 use self::platform::{load_cjk_font, pick_repository};
 #[cfg(test)]
 use self::repository::LoadView;
-use self::repository::{FolderSelection, LoadGeneration, RepositoryLoad};
+use self::repository::{FolderSelection, LoadGeneration, RepositoryLoad, RepositoryRequest};
 use self::review_panel::{COMMENT_EDITOR_ID, COMMENTS_SCROLL_ID, ReviewPanelState};
 use self::theme::*;
 use self::toast::ToastState;
@@ -33,7 +33,10 @@ use self::workspace_layout::{
     MIN_WORKSPACE_HEIGHT, STATUS_BAR_HEIGHT, TOP_BAR_HEIGHT, WorkspaceLayout,
 };
 
+#[cfg(test)]
+use crate::backend::{ComparisonBranch, ComparisonPoint};
 use crate::backend::{
+    ComparisonBranchOption, ComparisonCatalog, ComparisonPointOption, ComparisonSelection,
     LoadedRepository, RepositoryLoadCancellation, RepositoryLoadError, load_repository,
 };
 use crate::diff_view::{self, DiffEvent};
@@ -41,6 +44,8 @@ use crate::draft_editor::DraftEditor;
 #[cfg(test)]
 use crate::fixtures;
 use crate::markdown::MarkdownExporter;
+#[cfg(test)]
+use crate::model::RepoPath;
 use crate::model::{CommentId, DiffSnapshot, FileId, LineRange, ReviewState};
 use crate::review_session::{NextUnviewed, ReviewSession, SavedDraft};
 use crate::typography::{CODE_FONT, CODE_FONT_BYTES};
@@ -51,6 +56,7 @@ struct GithopApp {
     repository_root: Option<PathBuf>,
     repository_load: RepositoryLoad,
     repository_cancellation: Option<(LoadGeneration, RepositoryLoadCancellation)>,
+    comparison: ComparisonCatalog,
     workspace_generation: u64,
     exporter: MarkdownExporter,
     files: ChangedFilesPanel,
@@ -59,7 +65,6 @@ struct GithopApp {
     toast: ToastState,
 }
 
-#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 enum Message {
     OpenRepository,
@@ -71,9 +76,12 @@ enum Message {
     CancelRepositoryLoad,
     ReloadRepository,
     RetryRepositoryLoad,
+    SelectComparisonBranch(ComparisonBranchOption),
+    SelectComparisonA(ComparisonPointOption),
+    SelectComparisonB(ComparisonPointOption),
     RepositoryLoaded {
         generation: LoadGeneration,
-        result: Result<LoadedRepository, RepositoryLoadError>,
+        result: Box<Result<LoadedRepository, RepositoryLoadError>>,
     },
     FileFilterChanged(String),
     FileHideViewedChanged(bool),
@@ -146,8 +154,8 @@ impl GithopApp {
     fn boot() -> (Self, Task<Message>) {
         let snapshot = DiffSnapshot {
             repository: "No repository selected".into(),
-            base: String::new(),
-            head: String::new(),
+            from_label: String::new(),
+            to_label: String::new(),
             snapshot_id: String::new(),
             files: Vec::new(),
         };
@@ -179,6 +187,7 @@ impl GithopApp {
             repository_root,
             repository_load: RepositoryLoad::default(),
             repository_cancellation: None,
+            comparison: ComparisonCatalog::default(),
             workspace_generation,
             exporter: MarkdownExporter::default(),
             files: ChangedFilesPanel::default(),
@@ -208,8 +217,23 @@ impl GithopApp {
             Message::CancelRepositoryLoad => self.cancel_repository_load(),
             Message::ReloadRepository => return self.reload_repository(),
             Message::RetryRepositoryLoad => return self.retry_repository_load(),
+            Message::SelectComparisonBranch(option) => {
+                if option.branch() == self.comparison.selection().branch() {
+                    return Task::none();
+                }
+                return self
+                    .select_comparison(ComparisonSelection::for_branch(option.branch().clone()));
+            }
+            Message::SelectComparisonA(option) => {
+                let selection = self.comparison.selection().with_a(option.point().clone());
+                return self.select_comparison(selection);
+            }
+            Message::SelectComparisonB(option) => {
+                let selection = self.comparison.selection().with_b(option.point().clone());
+                return self.select_comparison(selection);
+            }
             Message::RepositoryLoaded { generation, result } => {
-                return self.repository_loaded(generation, result);
+                return self.repository_loaded(generation, *result);
             }
             Message::FileFilterChanged(value) => {
                 self.files.set_filter(value);
@@ -339,7 +363,28 @@ impl GithopApp {
             return Task::none();
         };
         let needs_confirmation = self.has_saved_review();
-        let selection = self.repository_load.begin_reload(path, needs_confirmation);
+        let selection = self.repository_load.begin_reload(
+            path,
+            self.comparison.selection().clone(),
+            needs_confirmation,
+        );
+        self.handle_folder_selection(selection)
+    }
+
+    fn select_comparison(&mut self, comparison: ComparisonSelection) -> Task<Message> {
+        if comparison == *self.comparison.selection()
+            || self.repository_load.is_busy()
+            || !self.can_replace_repository()
+        {
+            return Task::none();
+        }
+        let Some(path) = self.repository_root.clone() else {
+            return Task::none();
+        };
+        let needs_confirmation = self.has_saved_review();
+        let selection = self
+            .repository_load
+            .begin_reload(path, comparison, needs_confirmation);
         self.handle_folder_selection(selection)
     }
 
@@ -357,32 +402,42 @@ impl GithopApp {
             self.set_toast("Save or cancel the draft before replacing the review");
             return Task::none();
         }
-        let Some((generation, path)) = self.repository_load.confirm() else {
+        let Some((generation, request)) = self.repository_load.confirm() else {
             return Task::none();
         };
-        self.repository_load_task(generation, path)
+        self.repository_load_task(generation, request)
     }
 
     fn handle_folder_selection(&mut self, selection: FolderSelection) -> Task<Message> {
         match selection {
-            FolderSelection::Load { generation, path } => {
-                self.repository_load_task(generation, path)
-            }
+            FolderSelection::Load {
+                generation,
+                request,
+            } => self.repository_load_task(generation, request),
             FolderSelection::Ignored | FolderSelection::Cancelled | FolderSelection::Confirm => {
                 Task::none()
             }
         }
     }
 
-    fn repository_load_task(&mut self, generation: LoadGeneration, path: PathBuf) -> Task<Message> {
+    fn repository_load_task(
+        &mut self,
+        generation: LoadGeneration,
+        request: RepositoryRequest,
+    ) -> Task<Message> {
         if let Some((_, previous)) = self.repository_cancellation.take() {
             previous.cancel();
         }
         let cancellation = RepositoryLoadCancellation::default();
         self.repository_cancellation = Some((generation, cancellation.clone()));
-        Task::perform(load_repository(path, cancellation), move |result| {
-            Message::RepositoryLoaded { generation, result }
-        })
+        let (path, comparison) = request.into_parts();
+        Task::perform(
+            load_repository(path, comparison, cancellation),
+            move |result| Message::RepositoryLoaded {
+                generation,
+                result: Box::new(result),
+            },
+        )
     }
 
     fn cancel_repository_load(&mut self) {
@@ -421,10 +476,14 @@ impl GithopApp {
             return Task::none();
         }
 
+        let LoadedRepository {
+            root,
+            snapshot,
+            comparison,
+        } = loaded;
         let next_workspace_generation = self.workspace_generation.wrapping_add(1).max(1);
-        let diff_pane =
-            DiffPaneState::new_for_workspace(&loaded.snapshot, next_workspace_generation);
-        let session = match ReviewSession::new(loaded.snapshot, ReviewState::default()) {
+        let diff_pane = DiffPaneState::new_for_workspace(&snapshot, next_workspace_generation);
+        let session = match ReviewSession::new(snapshot, ReviewState::default()) {
             Ok(session) => session,
             Err(error) => {
                 self.repository_load.fail(generation, error.to_string());
@@ -446,7 +505,8 @@ impl GithopApp {
 
         self.session = session;
         self.diff_pane = diff_pane;
-        self.repository_root = Some(loaded.root);
+        self.repository_root = Some(root);
+        self.comparison = comparison;
         self.workspace_generation = next_workspace_generation;
         self.files.clear_search();
         self.draft = DraftEditor::default();
@@ -731,7 +791,7 @@ impl GithopApp {
             self.diff_panel(layout.compact_labels, layout.diff_path_columns)
         };
 
-        let application = column![self.top_bar(layout.compact_labels), body, self.status_bar()]
+        let application = column![self.top_bar(layout), body, self.status_bar()]
             .width(Length::Fill)
             .height(Length::Fill);
 
@@ -772,7 +832,8 @@ impl GithopApp {
         stack![application, repository_layer, toast_layer].into()
     }
 
-    fn top_bar(&self, compact_labels: bool) -> Element<'_, Message> {
+    fn top_bar(&self, layout: WorkspaceLayout) -> Element<'_, Message> {
+        let compact_labels = layout.compact_labels;
         let snapshot = self.session.snapshot();
         let has_repository = self.repository_root.is_some();
         let busy = self.repository_load.blocks_workspace();
@@ -794,22 +855,51 @@ impl GithopApp {
         let identity =
             column![text("githop").size(16).color(FOREGROUND), repository_name,].spacing(1);
 
-        let branch_content: Element<'_, Message> = if has_repository {
-            let comparison_columns = if compact_labels { 24 } else { 42 };
-            row![
-                elided_label(&snapshot.base, comparison_columns, 11.0),
-                text("→").color(MUTED).size(12),
-                elided_label(&snapshot.head, comparison_columns, 11.0),
-            ]
-            .align_y(Alignment::Center)
-            .spacing(7)
+        let comparison_controls: Element<'_, Message> = if has_repository {
+            container(
+                row![
+                    pick_list(
+                        self.comparison.branch_options(),
+                        self.comparison.selected_branch(),
+                        Message::SelectComparisonBranch,
+                    )
+                    .width(layout.branch_picker)
+                    .padding([6, 8])
+                    .text_size(12)
+                    .font(CODE_FONT)
+                    .menu_height(360)
+                    .style(comparison_picker_style),
+                    pick_list(
+                        self.comparison.a_options(),
+                        self.comparison.selected_a(),
+                        Message::SelectComparisonA,
+                    )
+                    .width(layout.point_picker)
+                    .padding([6, 8])
+                    .text_size(12)
+                    .font(CODE_FONT)
+                    .menu_height(360)
+                    .style(comparison_picker_style),
+                    text("→").color(MUTED).size(13),
+                    pick_list(
+                        self.comparison.b_options(),
+                        self.comparison.selected_b(),
+                        Message::SelectComparisonB,
+                    )
+                    .width(layout.point_picker)
+                    .padding([6, 8])
+                    .text_size(12)
+                    .font(CODE_FONT)
+                    .menu_height(360)
+                    .style(comparison_picker_style),
+                ]
+                .align_y(Alignment::Center)
+                .spacing(6),
+            )
             .into()
         } else {
             text("Local review").size(11).color(MUTED).into()
         };
-        let branch = container(branch_content)
-            .padding([5, 8])
-            .style(surface_style);
 
         let draft = self
             .has_unsaved_draft()
@@ -854,7 +944,7 @@ impl GithopApp {
             row![
                 logo,
                 identity,
-                branch,
+                comparison_controls,
                 stale,
                 draft,
                 Space::new().width(Length::Fill),

@@ -1,4 +1,4 @@
-use iced::widget::{button, container, scrollable, text_editor, text_input};
+use iced::widget::{button, container, pick_list, scrollable, text_editor, text_input};
 use iced::{Background, Border, Color, Shadow, Theme};
 
 use crate::model::FileStatus;
@@ -194,6 +194,31 @@ pub(super) fn input_style(theme: &Theme, status: text_input::Status) -> text_inp
     style.value = FOREGROUND;
     style.selection = ACCENT_SOFT;
     style
+}
+
+pub(super) fn comparison_picker_style(
+    _theme: &Theme,
+    status: pick_list::Status,
+) -> pick_list::Style {
+    pick_list::Style {
+        text_color: FOREGROUND,
+        placeholder_color: MUTED,
+        handle_color: MUTED,
+        background: Background::Color(if matches!(status, pick_list::Status::Active) {
+            SURFACE
+        } else {
+            SURFACE_HOVER
+        }),
+        border: border(
+            if matches!(status, pick_list::Status::Active) {
+                BORDER
+            } else {
+                ACCENT
+            },
+            1.0,
+            6.0,
+        ),
+    }
 }
 
 pub(super) fn editor_style(theme: &Theme, status: text_editor::Status) -> text_editor::Style {

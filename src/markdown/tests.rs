@@ -12,9 +12,11 @@ fn exports_a_deterministic_self_contained_review() {
         MarkdownExporter::DEFAULT_CONTEXT_LINES
     );
     assert!(markdown.contains("# githop local review"));
+    assert!(markdown.contains("- From: `main @ a1b2c3d`"));
+    assert!(markdown.contains("- To: `Working Tree`"));
     assert!(markdown.contains("### C001 — `src/review.rs`"));
-    assert!(markdown.contains("- New line: 3"));
-    assert!(!markdown.contains("- Old line:"));
+    assert!(markdown.contains("- To line: 3"));
+    assert!(!markdown.contains("- From line:"));
     assert!(markdown.contains("エラーを握り潰さず"));
     assert!(markdown.contains("```diff"));
     assert!(markdown.contains("+pub fn render_review"));
@@ -46,7 +48,7 @@ fn preserves_comments_with_invalid_anchors() {
     let markdown = MarkdownExporter::default().render(&snapshot, &review, false);
     assert!(markdown.contains("### C001"));
     assert!(markdown.contains("- Anchor: outdated"));
-    assert!(markdown.contains("- Mode: 100644 → 100755"));
+    assert!(markdown.contains("- Mode (From → To): 100644 → 100755"));
     assert!(markdown.contains("エラーを握り潰さず"));
     assert!(markdown.contains("<outdated anchor>"));
 }
@@ -64,7 +66,7 @@ fn exports_one_sided_modes_for_added_files() {
 
     let markdown = MarkdownExporter::default().render(&snapshot, &review, false);
 
-    assert!(markdown.contains("- New mode: 100755"));
+    assert!(markdown.contains("- To mode: 100755"));
 }
 
 #[test]
@@ -116,8 +118,8 @@ fn exports_mixed_visual_ranges_with_old_and_new_line_spans() {
     let markdown = exporter.render(&snapshot, &review, false);
 
     assert!(!markdown.contains("- Side:"));
-    assert!(markdown.contains("- Old line: 3"));
-    assert!(markdown.contains("- New line: 3"));
+    assert!(markdown.contains("- From line: 3"));
+    assert!(markdown.contains("- To line: 3"));
     assert!(markdown.contains("-pub fn render_review"));
     assert!(markdown.contains("+pub fn render_review"));
 
@@ -140,8 +142,8 @@ fn exports_pure_old_ranges_with_explicit_old_line_metadata() {
 
     let markdown = MarkdownExporter::default().render(&snapshot, &review, false);
 
-    assert!(markdown.contains("- Old line: 3"));
-    assert!(!markdown.contains("- New line:"));
+    assert!(markdown.contains("- From line: 3"));
+    assert!(!markdown.contains("- To line:"));
 }
 
 #[test]
@@ -163,8 +165,8 @@ fn exports_every_available_span_for_context_and_changed_rows() {
 
     let markdown = MarkdownExporter::default().render(&snapshot, &review, false);
 
-    assert!(markdown.contains("- Old lines: 2-3"));
-    assert!(markdown.contains("- New line: 2"));
+    assert!(markdown.contains("- From lines: 2-3"));
+    assert!(markdown.contains("- To line: 2"));
 }
 
 #[test]

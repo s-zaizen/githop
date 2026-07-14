@@ -8,8 +8,8 @@ AI.
 
 - Native `iced` UI with an asynchronous system folder picker
 - Safe repository discovery when a repository root or one of its child folders is selected
-- Read-only `gix` PR-style comparison from an automatic merge base to the final worktree state
-- Staged, unstaged, deleted, and non-ignored untracked changes composed into one snapshot
+- Read-only `gix` comparison between two points in one selected local branch
+- Selectable branch-history points: branch tip and first-parent commits
 - Changed files grouped by immediate parent path, with deterministic ordering, search, and viewed-file filtering
 - Unified text diffs with full-width, multi-line drag selection and virtualized rendering
 - Saved line comments, edit/delete/jump actions, viewed-file progress, and deterministic AI Prompt export
@@ -28,6 +28,12 @@ cargo run --release
 ```
 
 Choose **Open Repository**, then select a Git worktree or a folder inside one.
+Choose a local branch in the top bar, then choose the **From** and **To** points
+from that branch's first-parent history. Selecting an earlier commit as **From**
+and a later commit as **To** shows only their cumulative result, without
+exposing intermediate commit states. Working Tree is not exposed as a
+comparison point. The initial comparison is the tip's first parent → tip; root
+and unborn branches start at tip → tip.
 Click any selectable diff line for one line, or drag vertically from anywhere
 on the code row to select a range. Selecting a new range replaces the current
 draft; saved comments remain intact. `Escape` and **Cancel** discard only the
@@ -42,19 +48,30 @@ remain visible as row badges without splitting the list into categories.
 search and viewed filter hide. **Next unviewed** follows the visible grouped
 path order.
 
-Reloading or opening another repository never silently carries line anchors
-into a new snapshot. A dirty draft blocks the operation, and saved comments or
-viewed state require confirmation before they are cleared.
+Changing the branch or either comparison point, reloading, or opening another
+repository never silently carries line anchors into a new snapshot. A dirty
+draft blocks the operation, and saved comments or viewed state require
+confirmation before they are cleared. Reload preserves the selected branch and
+both points; opening another repository starts from its current branch's first
+parent → tip comparison.
 
 ## Comparison and safety boundary
 
-- The comparison is `merge-base(target, HEAD) → final worktree`, so committed branch
-  changes and staged, unstaged, deleted, and non-ignored untracked changes appear together.
-- The target is selected from local refs only: a configured upstream that differs from
-  the current branch, then the remote default branch, then conventional
-  `main`/`master`/`develop` refs. A same-name upstream is considered last.
-- If no usable target ref or merge base exists, the comparison falls back to
-  `HEAD → final worktree`.
+- From → To is a direct comparison of two selected contents in one local branch.
+  The tip and commit points use their exact trees. No merge-base or merge-
+  parent transformation is applied.
+- Selecting an earlier commit and a later commit is equivalent to comparing
+  their two trees directly: changes that appeared and disappeared only in
+  intermediate commits are absent from the final review diff. To include the
+  **From** commit itself, choose its parent as the **From** point.
+- Commit choices follow only the selected branch's first-parent chain. A merge
+  commit can be selected as one point, but its additional parents are not shown
+  as pseudo-points.
+- Selecting the same fixed history point as both **From** and **To** produces an
+  empty diff.
+- Branch and history discovery is local-only and bounded. Remote-tracking
+  branches are not selectable, and githop never fetches.
+- Branch-history comparisons do not mix in the index or worktree.
 - Repository refs, index, and worktree are never written.
 - Network fetches, credentials, telemetry, Git hooks, and nested-submodule traversal are not used.
 - Reviewed repository metadata, source excerpts, and comments are not persisted by githop;
@@ -69,7 +86,11 @@ The PoC bounds repository processing to 20,000 changed paths, 10,000 rendered
 files, 4 MiB per source, 64 MiB total source data, 100,000 rendered rows per
 file, 250,000 rows overall, and 200,000 input lines per text comparison. Content
 outside these limits is shown as preview-only instead of being loaded into the
-diff canvas.
+diff canvas. Discovery retains at most 64 ordinary local branch candidates plus
+the selected and checked-out contexts, and 128 first-parent commits for the
+selected branch, with an 8 MiB aggregate commit-metadata budget.
+Tree-to-tree traversal additionally limits each tree object to 4 MiB, aggregate
+tree data to 64 MiB, and recursive tree lookups to 20,000.
 
 Submodule worktrees are not opened in this version. A staged gitlink change is
 shown as preview-only, while changes made only inside a submodule require a
@@ -95,7 +116,7 @@ The application uses Rust responsibility objects and explicit state machines:
 
 - `ReviewSession` owns the immutable snapshot and saved review transitions.
 - `DraftEditor` owns the idle/new/editing draft lifecycle.
-- `RepositoryLoad` owns folder-pick, confirmation, loading, cancellation, retry, and failure states.
+- `RepositoryLoad` owns folder-pick, confirmation, loading, cancellation, retry, comparison requests, and failure states.
 - The `backend` modules own safe repository discovery, status planning, bounded content loading, and diff projection.
 - `DiffPaneState` owns metrics, scrolling, focus, and drag cancellation state.
 - `diff_view` owns transient Canvas pointer capture and virtualized painting.

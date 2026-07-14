@@ -20,10 +20,10 @@ use gix::bstr::ByteSlice;
 
 use self::comparison::Comparison;
 #[cfg(test)]
+pub(crate) use self::comparison::{ComparisonBranch, ComparisonPoint};
 pub(crate) use self::comparison::{
-    ComparisonBranch, ComparisonBranchOption, ComparisonPoint, ComparisonPointOption,
+    ComparisonBranchOption, ComparisonCatalog, ComparisonPointOption, ComparisonSelection,
 };
-pub(crate) use self::comparison::{ComparisonCatalog, ComparisonSelection};
 use crate::model::{DiffSnapshot, FileId};
 
 const MAX_CHANGED_PATHS: usize = 20_000;
@@ -50,7 +50,6 @@ struct StatusSanitization {
 pub(crate) struct LoadedRepository {
     pub(crate) root: PathBuf,
     pub(crate) snapshot: DiffSnapshot,
-    #[allow(dead_code)]
     pub(crate) comparison: ComparisonCatalog,
 }
 
@@ -147,13 +146,6 @@ impl fmt::Display for GitStage {
 }
 
 pub(crate) async fn load_repository(
-    path: PathBuf,
-    cancellation: RepositoryLoadCancellation,
-) -> Result<LoadedRepository, RepositoryLoadError> {
-    load_repository_with_selection(path, ComparisonSelection::default(), cancellation).await
-}
-
-pub(crate) async fn load_repository_with_selection(
     path: PathBuf,
     selection: ComparisonSelection,
     cancellation: RepositoryLoadCancellation,
@@ -350,8 +342,8 @@ fn load_repository_blocking(
         comparison: comparison_catalog,
         snapshot: DiffSnapshot {
             repository,
-            base: comparison.a_label().to_owned(),
-            head: comparison.b_label().to_owned(),
+            from_label: comparison.a_label().to_owned(),
+            to_label: comparison.b_label().to_owned(),
             snapshot_id,
             files,
         },

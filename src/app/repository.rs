@@ -5,6 +5,7 @@ use iced::{Alignment, Element, Length};
 
 use super::Message;
 use super::theme::*;
+use crate::backend::ComparisonSelection;
 use crate::typography::CODE_FONT;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +17,30 @@ pub(super) struct RepositoryLoad {
     state: LoadState,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RepositoryRequest {
+    path: PathBuf,
+    comparison: ComparisonSelection,
+}
+
+impl RepositoryRequest {
+    pub(super) fn new(path: PathBuf, comparison: ComparisonSelection) -> Self {
+        Self { path, comparison }
+    }
+
+    pub(super) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub(super) fn comparison(&self) -> &ComparisonSelection {
+        &self.comparison
+    }
+
+    pub(super) fn into_parts(self) -> (PathBuf, ComparisonSelection) {
+        (self.path, self.comparison)
+    }
+}
+
 #[derive(Debug, Default)]
 enum LoadState {
     #[default]
@@ -25,15 +50,15 @@ enum LoadState {
     },
     Confirming {
         generation: LoadGeneration,
-        path: PathBuf,
+        request: RepositoryRequest,
     },
     Loading {
         generation: LoadGeneration,
-        path: PathBuf,
+        request: RepositoryRequest,
         replacement_confirmed: bool,
     },
     Failed {
-        path: PathBuf,
+        request: RepositoryRequest,
         message: String,
         replacement_confirmed: bool,
     },
@@ -46,7 +71,7 @@ pub(super) enum FolderSelection {
     Confirm,
     Load {
         generation: LoadGeneration,
-        path: PathBuf,
+        request: RepositoryRequest,
     },
 }
 
@@ -54,9 +79,17 @@ pub(super) enum FolderSelection {
 pub(super) enum LoadView<'a> {
     Idle,
     Picking,
-    Confirming { path: &'a Path },
-    Loading { path: &'a Path },
-    Failed { path: &'a Path, message: &'a str },
+    Confirming {
+        path: &'a Path,
+        comparison: &'a ComparisonSelection,
+    },
+    Loading {
+        path: &'a Path,
+    },
+    Failed {
+        path: &'a Path,
+        message: &'a str,
+    },
 }
 
 impl RepositoryLoad {
@@ -97,29 +130,41 @@ impl RepositoryLoad {
             return FolderSelection::Cancelled;
         };
 
-        self.prepare(generation, path, needs_confirmation)
+        self.prepare(
+            generation,
+            RepositoryRequest::new(path, ComparisonSelection::default()),
+            needs_confirmation,
+        )
     }
 
     pub(super) fn begin_reload(
         &mut self,
         path: PathBuf,
+        comparison: ComparisonSelection,
         needs_confirmation: bool,
     ) -> FolderSelection {
         let generation = self.allocate_generation();
-        self.prepare(generation, path, needs_confirmation)
+        self.prepare(
+            generation,
+            RepositoryRequest::new(path, comparison),
+            needs_confirmation,
+        )
     }
 
-    pub(super) fn confirm(&mut self) -> Option<(LoadGeneration, PathBuf)> {
-        let (generation, path) = match &self.state {
-            LoadState::Confirming { generation, path } => (*generation, path.clone()),
+    pub(super) fn confirm(&mut self) -> Option<(LoadGeneration, RepositoryRequest)> {
+        let (generation, request) = match &self.state {
+            LoadState::Confirming {
+                generation,
+                request,
+            } => (*generation, request.clone()),
             _ => return None,
         };
         self.state = LoadState::Loading {
             generation,
-            path: path.clone(),
+            request: request.clone(),
             replacement_confirmed: true,
         };
-        Some((generation, path))
+        Some((generation, request))
     }
 
     pub(super) fn cancel(&mut self) {
@@ -129,25 +174,31 @@ impl RepositoryLoad {
     }
 
     pub(super) fn retry(&mut self, needs_confirmation: bool) -> FolderSelection {
-        let (path, replacement_confirmed) = match &self.state {
+        let (request, replacement_confirmed) = match &self.state {
             LoadState::Failed {
-                path,
+                request,
                 replacement_confirmed,
                 ..
-            } => (path.clone(), *replacement_confirmed),
+            } => (request.clone(), *replacement_confirmed),
             _ => return FolderSelection::Ignored,
         };
         let generation = self.allocate_generation();
         if needs_confirmation && !replacement_confirmed {
-            self.state = LoadState::Confirming { generation, path };
+            self.state = LoadState::Confirming {
+                generation,
+                request,
+            };
             FolderSelection::Confirm
         } else {
             self.state = LoadState::Loading {
                 generation,
-                path: path.clone(),
+                request: request.clone(),
                 replacement_confirmed,
             };
-            FolderSelection::Load { generation, path }
+            FolderSelection::Load {
+                generation,
+                request,
+            }
         }
     }
 
@@ -170,19 +221,19 @@ impl RepositoryLoad {
     }
 
     pub(super) fn fail(&mut self, generation: LoadGeneration, message: impl Into<String>) -> bool {
-        let (current, path, replacement_confirmed) = match &self.state {
+        let (current, request, replacement_confirmed) = match &self.state {
             LoadState::Loading {
                 generation,
-                path,
+                request,
                 replacement_confirmed,
-            } => (*generation, path.clone(), *replacement_confirmed),
+            } => (*generation, request.clone(), *replacement_confirmed),
             _ => return false,
         };
         if current != generation {
             return false;
         }
         self.state = LoadState::Failed {
-            path,
+            request,
             message: message.into(),
             replacement_confirmed,
         };
@@ -193,9 +244,19 @@ impl RepositoryLoad {
         match &self.state {
             LoadState::Idle => LoadView::Idle,
             LoadState::Picking { .. } => LoadView::Picking,
-            LoadState::Confirming { path, .. } => LoadView::Confirming { path },
-            LoadState::Loading { path, .. } => LoadView::Loading { path },
-            LoadState::Failed { path, message, .. } => LoadView::Failed { path, message },
+            LoadState::Confirming { request, .. } => LoadView::Confirming {
+                path: request.path(),
+                comparison: request.comparison(),
+            },
+            LoadState::Loading { request, .. } => LoadView::Loading {
+                path: request.path(),
+            },
+            LoadState::Failed {
+                request, message, ..
+            } => LoadView::Failed {
+                path: request.path(),
+                message,
+            },
         }
     }
 
@@ -246,13 +307,18 @@ impl RepositoryLoad {
                 .into(),
                 false,
             ),
-            LoadView::Confirming { path } => (
+            LoadView::Confirming { path, comparison } => (
                 container(
                     column![
                         text("Start a new review?").size(16).color(FOREGROUND),
                         text("The current saved comments and viewed state will be cleared.")
                             .size(12)
                             .color(WARNING),
+                        text(comparison.to_string())
+                            .font(CODE_FONT)
+                            .size(12)
+                            .wrapping(text::Wrapping::WordOrGlyph)
+                            .color(FOREGROUND),
                         repository_path(path, 68.0),
                         row![
                             button("Cancel")
@@ -327,19 +393,25 @@ impl RepositoryLoad {
     fn prepare(
         &mut self,
         generation: LoadGeneration,
-        path: PathBuf,
+        request: RepositoryRequest,
         needs_confirmation: bool,
     ) -> FolderSelection {
         if needs_confirmation {
-            self.state = LoadState::Confirming { generation, path };
+            self.state = LoadState::Confirming {
+                generation,
+                request,
+            };
             FolderSelection::Confirm
         } else {
             self.state = LoadState::Loading {
                 generation,
-                path: path.clone(),
+                request: request.clone(),
                 replacement_confirmed: false,
             };
-            FolderSelection::Load { generation, path }
+            FolderSelection::Load {
+                generation,
+                request,
+            }
         }
     }
 

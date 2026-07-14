@@ -93,6 +93,22 @@ impl ComparisonSelection {
     pub(crate) fn b(&self) -> Option<&ComparisonPoint> {
         self.b.as_ref()
     }
+
+    pub(crate) fn with_a(&self, a: ComparisonPoint) -> Self {
+        Self {
+            branch: self.branch.clone(),
+            a: Some(a),
+            b: self.b.clone(),
+        }
+    }
+
+    pub(crate) fn with_b(&self, b: ComparisonPoint) -> Self {
+        Self {
+            branch: self.branch.clone(),
+            a: self.a.clone(),
+            b: Some(b),
+        }
+    }
 }
 
 impl fmt::Display for ComparisonSelection {
@@ -111,7 +127,6 @@ pub(crate) struct ComparisonBranchOption {
     label: String,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl ComparisonBranchOption {
     pub(crate) fn branch(&self) -> &ComparisonBranch {
         &self.branch
@@ -135,7 +150,6 @@ pub(crate) struct ComparisonPointOption {
     label: String,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl ComparisonPointOption {
     pub(crate) fn point(&self) -> &ComparisonPoint {
         &self.point
@@ -190,7 +204,6 @@ impl Default for ComparisonCatalog {
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl ComparisonCatalog {
     pub(crate) fn selection(&self) -> &ComparisonSelection {
         &self.selection

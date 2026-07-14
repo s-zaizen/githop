@@ -1,4 +1,6 @@
 use super::*;
+use crate::backend::{ComparisonBranch, ComparisonPoint};
+use crate::model::RepoPath;
 
 #[test]
 fn cancelled_picker_returns_to_idle() {
@@ -36,7 +38,10 @@ fn confirmation_preserves_the_original_generation() {
         load.folder_selected(generation, Some(path.clone()), true),
         FolderSelection::Confirm
     );
-    assert_eq!(load.confirm(), Some((generation, path.clone())));
+    let (confirmed_generation, request) = load.confirm().expect("confirmed request");
+    assert_eq!(confirmed_generation, generation);
+    assert_eq!(request.path(), path);
+    assert_eq!(request.comparison(), &ComparisonSelection::default());
     assert_eq!(load.view(), LoadView::Loading { path: &path });
 }
 
@@ -44,7 +49,9 @@ fn confirmation_preserves_the_original_generation() {
 fn failure_keeps_the_path_for_retry() {
     let mut load = RepositoryLoad::default();
     let path = PathBuf::from("repo");
-    let FolderSelection::Load { generation, .. } = load.begin_reload(path.clone(), false) else {
+    let FolderSelection::Load { generation, .. } =
+        load.begin_reload(path.clone(), ComparisonSelection::default(), false)
+    else {
         panic!("reload should start");
     };
 
@@ -58,14 +65,15 @@ fn failure_keeps_the_path_for_retry() {
     );
     assert!(matches!(
         load.retry(false),
-        FolderSelection::Load { path: retry, .. } if retry == path
+        FolderSelection::Load { request, .. } if request.path() == path
     ));
 }
 
 #[test]
 fn loading_can_be_cancelled_and_its_late_result_is_stale() {
     let mut load = RepositoryLoad::default();
-    let FolderSelection::Load { generation, .. } = load.begin_reload(PathBuf::from("repo"), false)
+    let FolderSelection::Load { generation, .. } =
+        load.begin_reload(PathBuf::from("repo"), ComparisonSelection::default(), false)
     else {
         panic!("load should start");
     };
@@ -80,8 +88,13 @@ fn loading_can_be_cancelled_and_its_late_result_is_stale() {
 fn retry_remembers_a_confirmed_replacement() {
     let mut load = RepositoryLoad::default();
     let path = PathBuf::from("repo");
+    let comparison = ComparisonSelection::new(
+        ComparisonBranch::LocalBranch(RepoPath::from("refs/heads/topic")),
+        ComparisonPoint::Commit("0".repeat(40)),
+        ComparisonPoint::BranchTip,
+    );
     assert_eq!(
-        load.begin_reload(path.clone(), true),
+        load.begin_reload(path.clone(), comparison.clone(), true),
         FolderSelection::Confirm
     );
     let (generation, _) = load.confirm().expect("confirmed load");
@@ -89,6 +102,8 @@ fn retry_remembers_a_confirmed_replacement() {
 
     assert!(matches!(
         load.retry(true),
-        FolderSelection::Load { path: retry, .. } if retry == path
+        FolderSelection::Load { request, .. }
+            if request.path() == path
+                && request.comparison() == &comparison
     ));
 }

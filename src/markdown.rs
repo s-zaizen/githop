@@ -32,8 +32,8 @@ impl MarkdownExporter {
             "- Repository: {}\n",
             inline_code(&snapshot.repository)
         ));
-        output.push_str(&format!("- Base: {}\n", inline_code(&snapshot.base)));
-        output.push_str(&format!("- Head: {}\n", inline_code(&snapshot.head)));
+        output.push_str(&format!("- From: {}\n", inline_code(&snapshot.from_label)));
+        output.push_str(&format!("- To: {}\n", inline_code(&snapshot.to_label)));
         output.push_str(&format!(
             "- Snapshot: {}\n",
             inline_code(&snapshot.snapshot_id)
@@ -122,10 +122,10 @@ impl MarkdownExporter {
             return;
         }
         if let Some(old) = spans.old {
-            write_named_span(output, "Old", old);
+            write_named_span(output, "From", old);
         }
         if let Some(new) = spans.new {
-            write_named_span(output, "New", new);
+            write_named_span(output, "To", new);
         }
         write_file_modes(output, file);
         output.push('\n');
@@ -200,10 +200,10 @@ fn write_outdated_anchor(output: &mut String, range: LineRange) {
 fn write_file_modes(output: &mut String, file: &DiffFile) {
     match (file.old_mode, file.new_mode) {
         (Some(old), Some(new)) if old != new => {
-            output.push_str(&format!("- Mode: {old:o} → {new:o}\n"));
+            output.push_str(&format!("- Mode (From → To): {old:o} → {new:o}\n"));
         }
-        (None, Some(new)) => output.push_str(&format!("- New mode: {new:o}\n")),
-        (Some(old), None) => output.push_str(&format!("- Old mode: {old:o}\n")),
+        (None, Some(new)) => output.push_str(&format!("- To mode: {new:o}\n")),
+        (Some(old), None) => output.push_str(&format!("- From mode: {old:o}\n")),
         _ => {}
     }
 }

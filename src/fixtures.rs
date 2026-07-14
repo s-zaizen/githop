@@ -20,9 +20,9 @@ pub fn demo() -> (DiffSnapshot, ReviewState) {
     (
         DiffSnapshot {
             repository: "demo/githop".into(),
-            base: "main @ a1b2c3d".into(),
-            head: "Working Tree".into(),
-            snapshot_id: "worktree:7e51c9a".into(),
+            from_label: "main @ a1b2c3d".into(),
+            to_label: "Working Tree".into(),
+            snapshot_id: "diff:7e51c9a".into(),
             files: vec![review_file, markdown_file, legacy_file, stress_file],
         },
         review,

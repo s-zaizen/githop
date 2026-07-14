@@ -11,6 +11,10 @@ const COMPACT_FILE_PANEL_WIDTH: f32 = 220.0;
 const COMFORTABLE_FILE_PANEL_WIDTH: f32 = 256.0;
 const COMPACT_REVIEW_PANEL_WIDTH: f32 = 304.0;
 const COMFORTABLE_REVIEW_PANEL_WIDTH: f32 = 360.0;
+const COMPACT_BRANCH_PICKER_WIDTH: f32 = 136.0;
+const COMFORTABLE_BRANCH_PICKER_WIDTH: f32 = 172.0;
+const COMPACT_POINT_PICKER_WIDTH: f32 = 160.0;
+const COMFORTABLE_POINT_PICKER_WIDTH: f32 = 196.0;
 const COMPACT_LABELS_UNTIL: f32 = 1520.0;
 const FILE_PATH_RESERVED_WIDTH: f32 = 76.0;
 const FILE_PATH_COLUMN_WIDTH: f32 = 7.2;
@@ -23,6 +27,8 @@ pub(super) struct WorkspaceLayout {
     pub(super) file_panel: f32,
     pub(super) review_panel: f32,
     pub(super) diff_panel: f32,
+    pub(super) branch_picker: f32,
+    pub(super) point_picker: f32,
     pub(super) compact_labels: bool,
     pub(super) file_path_columns: usize,
     pub(super) diff_path_columns: usize,
@@ -50,6 +56,16 @@ impl WorkspaceLayout {
             file_panel,
             review_panel,
             diff_panel,
+            branch_picker: lerp(
+                COMPACT_BRANCH_PICKER_WIDTH,
+                COMFORTABLE_BRANCH_PICKER_WIDTH,
+                progress,
+            ),
+            point_picker: lerp(
+                COMPACT_POINT_PICKER_WIDTH,
+                COMFORTABLE_POINT_PICKER_WIDTH,
+                progress,
+            ),
             compact_labels: available_width <= COMPACT_LABELS_UNTIL,
             file_path_columns: path_column_budget(
                 file_panel,

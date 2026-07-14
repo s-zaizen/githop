@@ -152,11 +152,11 @@ fn selected_branch_points_compare_a_commit_to_the_tip_directly() {
             .any(|row| row.kind == LineKind::Added && row.text == "feature")
     );
     assert_eq!(
-        loaded.snapshot.base,
+        loaded.snapshot.from_label,
         format!("feature · {}", short_oid(base_commit))
     );
     assert_eq!(
-        loaded.snapshot.head,
+        loaded.snapshot.to_label,
         format!("feature · Tip @ {}", short_oid(feature_commit))
     );
 }
@@ -1097,7 +1097,7 @@ fn async_entry_point_uses_the_blocking_worker() {
         .expect("runtime");
 
     let loaded = runtime
-        .block_on(load_repository_with_selection(
+        .block_on(load_repository(
             temp.path().to_owned(),
             ComparisonSelection::default(),
             RepositoryLoadCancellation::default(),

@@ -69,3 +69,14 @@ fn closing_review_reassigns_its_width_to_the_diff() {
     assert_eq!(closed.diff_panel, open.diff_panel + open.review_panel);
     assert!(closed.diff_path_columns > open.diff_path_columns);
 }
+
+#[test]
+fn comparison_control_widths_follow_workspace_density() {
+    let compact = WorkspaceLayout::for_width(COMPACT_WORKSPACE_WIDTH, true);
+    assert_eq!(compact.branch_picker, COMPACT_BRANCH_PICKER_WIDTH);
+    assert_eq!(compact.point_picker, COMPACT_POINT_PICKER_WIDTH);
+
+    let comfortable = WorkspaceLayout::for_width(COMFORTABLE_WORKSPACE_WIDTH, true);
+    assert_eq!(comfortable.branch_picker, COMFORTABLE_BRANCH_PICKER_WIDTH);
+    assert_eq!(comfortable.point_picker, COMFORTABLE_POINT_PICKER_WIDTH);
+}
