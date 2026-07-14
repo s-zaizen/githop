@@ -130,12 +130,12 @@ fn hide_viewed_and_path_search_report_the_union_of_hidden_files() {
 }
 
 #[test]
-fn clearing_repository_search_preserves_hide_viewed_preference() {
+fn resetting_a_repository_clears_search_but_preserves_hide_viewed() {
     let mut panel = ChangedFilesPanel::default();
     panel.set_filter("old search".into());
     panel.set_hide_viewed(true);
 
-    panel.clear_search();
+    panel.reset_repository();
 
     assert_eq!(panel.filter(), "");
     assert!(panel.hide_viewed());
@@ -171,8 +171,7 @@ fn filters_never_mutate_selection_review_or_comments() {
 
 #[test]
 fn viewed_progress_reports_the_completed_and_total_counts() {
-    assert_eq!(viewed_progress(9_999, 10_000, false), "Viewed 9999/10000");
-    assert_eq!(viewed_progress(9_999, 10_000, true), "✓ 9999");
+    assert_eq!(viewed_progress(9_999, 10_000), "Viewed 9999/10000");
 }
 
 fn ids(values: &[usize]) -> Vec<FileId> {

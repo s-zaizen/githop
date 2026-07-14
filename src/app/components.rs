@@ -5,7 +5,7 @@ use iced::{Alignment, Color, Element, Length};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::theme::{FOREGROUND, MUTED, badge_style, surface_style};
-use crate::typography::CODE_FONT;
+use crate::typography::{BODY_SIZE, CODE_FONT, MICRO_SIZE, SECTION_SIZE};
 
 pub(super) fn middle_elide(value: &str, max_columns: usize) -> String {
     if UnicodeWidthStr::width(value) <= max_columns {
@@ -97,7 +97,7 @@ fn elided_label_with_tooltip_color<'a, Message: 'a>(
         container(
             text(tooltip_value)
                 .font(CODE_FONT)
-                .size(11)
+                .size(BODY_SIZE)
                 .wrapping(text::Wrapping::WordOrGlyph)
                 .color(FOREGROUND),
         )
@@ -114,9 +114,27 @@ pub(super) fn badge<'a, Message: 'a>(
     label: impl Into<String>,
     color: Color,
 ) -> Element<'a, Message> {
-    container(text(label.into()).size(10).color(color))
+    container(text(label.into()).size(MICRO_SIZE).color(color))
         .padding([2, 6])
         .style(move |_theme| badge_style(color))
+        .into()
+}
+
+pub(super) fn centered_label<'a, Message: 'a>(
+    label: impl text::IntoFragment<'a>,
+    size: f32,
+) -> Element<'a, Message> {
+    container(text(label).size(size))
+        .center_x(Length::Fill)
+        .into()
+}
+
+pub(super) fn centered_icon<'a, Message: 'a>(
+    label: impl text::IntoFragment<'a>,
+    size: f32,
+) -> Element<'a, Message> {
+    container(text(label).size(size))
+        .center(Length::Fill)
         .into()
 }
 
@@ -126,8 +144,8 @@ pub(super) fn empty_state<'a, Message: 'a>(
 ) -> Element<'a, Message> {
     container(
         column![
-            text(title).size(13).color(FOREGROUND),
-            text(description).size(11).color(MUTED),
+            text(title).size(SECTION_SIZE).color(FOREGROUND),
+            text(description).size(BODY_SIZE).color(MUTED),
         ]
         .align_x(Alignment::Center)
         .spacing(5),

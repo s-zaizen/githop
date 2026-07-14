@@ -21,6 +21,155 @@ fn dispatch(app: &mut GithopApp, message: Message) {
     drop(app.update(message));
 }
 
+fn press_key(
+    app: &mut GithopApp,
+    logical_key: keyboard::Key,
+    modifiers: keyboard::Modifiers,
+    repeat: bool,
+) {
+    dispatch(
+        app,
+        Message::Event(Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key: logical_key.clone(),
+            key: logical_key,
+            physical_key: key::Physical::Unidentified(key::NativeCode::Unidentified),
+            location: keyboard::Location::Standard,
+            modifiers,
+            text: None,
+            repeat,
+        })),
+    )
+}
+
+#[test]
+fn keyboard_shortcut_mapping_uses_only_the_platform_primary_modifier() {
+    let command = keyboard::Modifiers::COMMAND;
+
+    assert_eq!(
+        keyboard_shortcut(keyboard::Key::Character("o"), command, false),
+        Some(KeyboardShortcut::OpenRepository)
+    );
+    assert_eq!(
+        keyboard_shortcut(keyboard::Key::Character("R"), command, false),
+        Some(KeyboardShortcut::ReloadRepository)
+    );
+    assert_eq!(
+        keyboard_shortcut(keyboard::Key::Character("f"), command, false),
+        Some(KeyboardShortcut::FocusFileFilter)
+    );
+    assert_eq!(
+        keyboard_shortcut(
+            keyboard::Key::Named(key::Named::Escape),
+            keyboard::Modifiers::NONE,
+            false,
+        ),
+        Some(KeyboardShortcut::Escape)
+    );
+    assert_eq!(
+        keyboard_shortcut(
+            keyboard::Key::Character("o"),
+            command | keyboard::Modifiers::SHIFT,
+            false,
+        ),
+        None
+    );
+    assert_eq!(
+        keyboard_shortcut(keyboard::Key::Character("o"), command, true),
+        None
+    );
+}
+
+#[test]
+fn plain_typing_does_not_trigger_global_file_shortcuts() {
+    assert_eq!(
+        keyboard_shortcut(
+            keyboard::Key::Character("/"),
+            keyboard::Modifiers::NONE,
+            false,
+        ),
+        None
+    );
+    assert_eq!(
+        keyboard_shortcut(
+            keyboard::Key::Character("v"),
+            keyboard::Modifiers::NONE,
+            false,
+        ),
+        None
+    );
+
+    let mut app = app();
+    let selected = app.session.selected_file_id().expect("selected file");
+    let viewed = app.session.is_viewed(selected);
+    press_key(
+        &mut app,
+        keyboard::Key::Character("v".into()),
+        keyboard::Modifiers::NONE,
+        false,
+    );
+    assert_eq!(app.session.is_viewed(selected), viewed);
+}
+
+#[test]
+fn command_open_and_reload_follow_the_existing_repository_transitions() {
+    let mut empty_app = GithopApp::boot().0;
+    press_key(
+        &mut empty_app,
+        keyboard::Key::Character("o".into()),
+        keyboard::Modifiers::COMMAND,
+        false,
+    );
+    assert!(matches!(
+        empty_app.repository_load.view(),
+        LoadView::Picking
+    ));
+
+    let mut loaded_app = app();
+    press_key(
+        &mut loaded_app,
+        keyboard::Key::Character("r".into()),
+        keyboard::Modifiers::COMMAND,
+        false,
+    );
+    assert!(matches!(
+        loaded_app.repository_load.view(),
+        LoadView::Confirming { .. }
+    ));
+}
+
+#[test]
+fn escape_cancels_a_draft_before_clearing_the_file_filter() {
+    let mut app = app();
+    app.files.set_filter("src".into());
+    app.draft.start_new(target(&app.session, FileId(0), 1));
+
+    press_key(
+        &mut app,
+        keyboard::Key::Named(key::Named::Escape),
+        keyboard::Modifiers::NONE,
+        true,
+    );
+    assert!(app.draft.is_active());
+    assert_eq!(app.files.filter(), "src");
+
+    press_key(
+        &mut app,
+        keyboard::Key::Named(key::Named::Escape),
+        keyboard::Modifiers::NONE,
+        false,
+    );
+    assert!(!app.draft.is_active());
+    assert_eq!(app.files.filter(), "src");
+
+    press_key(
+        &mut app,
+        keyboard::Key::Named(key::Named::Escape),
+        keyboard::Modifiers::NONE,
+        false,
+    );
+    assert_eq!(app.files.filter(), "");
+}
+
 #[test]
 fn diff_begin_discards_unsaved_draft_without_touching_saved_comments() {
     let mut app = app();
@@ -281,7 +430,10 @@ fn file_panel_controls_update_presentation_without_changing_selection() {
     let selected = app.session.selected_file_id();
     dispatch(&mut app, Message::FileFilterChanged("markdown".into()));
     dispatch(&mut app, Message::FileHideViewedChanged(true));
-    dispatch(&mut app, Message::ToggleViewedCurrent);
+    dispatch(
+        &mut app,
+        Message::SetViewed(selected.expect("selected file"), true),
+    );
     assert_eq!(app.files.filter(), "markdown");
     assert!(app.files.hide_viewed());
     assert_eq!(app.session.selected_file_id(), selected);
@@ -293,46 +445,11 @@ fn file_panel_controls_update_presentation_without_changing_selection() {
 }
 
 #[test]
-fn next_unviewed_follows_the_fixed_raw_path_order() {
-    let mut app = app();
-
-    dispatch(&mut app, Message::SelectNextUnviewed);
-
-    assert_eq!(app.session.selected_file_id(), Some(FileId(3)));
-}
-
-#[test]
-fn next_unviewed_explains_when_hide_viewed_removes_every_file() {
-    let mut app = app();
-    for id in [FileId(0), FileId(1), FileId(2), FileId(3)] {
-        assert!(app.session.set_viewed(id, true));
-    }
-    dispatch(&mut app, Message::FileHideViewedChanged(true));
-
-    dispatch(&mut app, Message::SelectNextUnviewed);
-
-    assert_eq!(app.toast.message(), Some("All changed files are viewed"));
-    assert_eq!(app.session.selected_file_id(), Some(FileId(0)));
-}
-
-#[test]
-fn next_unviewed_explains_when_the_active_filter_has_no_files() {
-    let mut app = app();
-    dispatch(&mut app, Message::FileFilterChanged("no such file".into()));
-
-    dispatch(&mut app, Message::SelectNextUnviewed);
-
-    assert_eq!(app.toast.message(), Some("No matching files to review"));
-    assert_eq!(app.session.selected_file_id(), Some(FileId(0)));
-}
-
-#[test]
 fn production_boot_starts_without_a_repository() {
     let app = GithopApp::boot().0;
 
     assert!(app.repository_root.is_none());
     assert!(app.session.snapshot().files.is_empty());
-    assert!(!app.review_panel.is_open());
     assert_eq!(app.repository_load.view(), LoadView::Idle);
 }
 
@@ -348,7 +465,7 @@ fn opening_is_blocked_by_a_dirty_draft() {
     assert_eq!(app.repository_load.view(), LoadView::Idle);
     assert_eq!(
         app.toast.message(),
-        Some("Save or cancel the draft before changing repositories")
+        Some("Save or cancel the draft before starting another review")
     );
 }
 
@@ -399,33 +516,33 @@ fn selecting_another_branch_resets_both_points_in_one_guarded_request() {
 
 #[test]
 fn changing_either_point_preserves_the_branch_and_opposite_point() {
-    let mut from_app = app();
-    let from_selection = from_app
+    let mut a_app = app();
+    let a_selection = a_app
         .comparison
         .selection()
         .with_a(ComparisonPoint::Commit("1".repeat(40)));
-    drop(from_app.select_comparison(from_selection.clone()));
-    let (_, from_request) = from_app
+    drop(a_app.select_comparison(a_selection.clone()));
+    let (_, a_request) = a_app
         .repository_load
         .confirm()
-        .expect("From comparison request");
-    assert_eq!(from_request.comparison(), &from_selection);
-    assert_eq!(from_selection.branch(), &ComparisonBranch::CheckedOut);
-    assert_eq!(from_selection.b(), Some(&ComparisonPoint::BranchTip));
+        .expect("A comparison request");
+    assert_eq!(a_request.comparison(), &a_selection);
+    assert_eq!(a_selection.branch(), &ComparisonBranch::CheckedOut);
+    assert_eq!(a_selection.b(), Some(&ComparisonPoint::BranchTip));
 
-    let mut to_app = app();
-    let to_selection = to_app
+    let mut b_app = app();
+    let b_selection = b_app
         .comparison
         .selection()
         .with_b(ComparisonPoint::Commit("0".repeat(40)));
-    drop(to_app.select_comparison(to_selection.clone()));
-    let (_, to_request) = to_app
+    drop(b_app.select_comparison(b_selection.clone()));
+    let (_, b_request) = b_app
         .repository_load
         .confirm()
-        .expect("To comparison request");
-    assert_eq!(to_request.comparison(), &to_selection);
-    assert_eq!(to_selection.branch(), &ComparisonBranch::CheckedOut);
-    assert_eq!(to_selection.a(), Some(&ComparisonPoint::BranchTip));
+        .expect("B comparison request");
+    assert_eq!(b_request.comparison(), &b_selection);
+    assert_eq!(b_selection.branch(), &ComparisonBranch::CheckedOut);
+    assert_eq!(b_selection.a(), Some(&ComparisonPoint::BranchTip));
 }
 
 #[test]
@@ -443,7 +560,7 @@ fn a_dirty_draft_blocks_comparison_selection() {
     assert_eq!(app.repository_load.view(), LoadView::Idle);
     assert_eq!(
         app.toast.message(),
-        Some("Save or cancel the draft before changing repositories")
+        Some("Save or cancel the draft before starting another review")
     );
 }
 
@@ -681,7 +798,7 @@ fn successful_clean_repository_has_no_selected_file() {
         repository: "clean".into(),
         from_label: "HEAD".into(),
         to_label: "Working Tree".into(),
-        snapshot_id: "worktree:clean".into(),
+        snapshot_id: "diff:clean".into(),
         files: Vec::new(),
     };
 
@@ -700,11 +817,10 @@ fn successful_clean_repository_has_no_selected_file() {
     assert!(app.repository_root.is_some());
     assert!(app.session.snapshot().files.is_empty());
     assert_eq!(app.session.selected_file_id(), None);
-    assert!(!app.review_panel.is_open());
 }
 
 #[test]
-fn preview_only_repository_closes_comments_but_can_be_marked_viewed() {
+fn preview_only_repository_can_be_marked_viewed() {
     let mut app = GithopApp::boot().0;
     let FolderSelection::Load { generation, .. } = app.repository_load.begin_reload(
         PathBuf::from("binary"),
@@ -718,7 +834,7 @@ fn preview_only_repository_closes_comments_but_can_be_marked_viewed() {
         repository: "binary".into(),
         from_label: "HEAD".into(),
         to_label: "Working Tree".into(),
-        snapshot_id: "worktree:binary".into(),
+        snapshot_id: "diff:binary".into(),
         files: vec![crate::model::DiffFile {
             id: file_id,
             old_path: None,
@@ -752,7 +868,6 @@ fn preview_only_repository_closes_comments_but_can_be_marked_viewed() {
     );
     dispatch(&mut app, Message::SetViewed(file_id, true));
 
-    assert!(!app.review_panel.is_open());
     assert!(app.session.is_viewed(file_id));
 }
 
@@ -768,7 +883,7 @@ fn an_empty_text_change_has_no_commentable_rows() {
     };
     let (mut snapshot, _) = fixtures::demo();
     snapshot.repository = "empty".into();
-    snapshot.snapshot_id = "worktree:empty".into();
+    snapshot.snapshot_id = "diff:empty".into();
     snapshot.files.truncate(1);
     let file = &mut snapshot.files[0];
     file.old_path = None;
@@ -790,7 +905,6 @@ fn an_empty_text_change_has_no_commentable_rows() {
         },
     );
 
-    assert!(!app.review_panel.is_open());
     assert!(
         app.session
             .selected_file()

@@ -19,6 +19,11 @@ use layout::{
 };
 use render::*;
 
+// Canvas text is calibrated with the row height and horizontal metrics. Keep
+// these roles explicit when the surrounding application type scale changes.
+const CODE_TEXT_SIZE: f32 = 13.0;
+const LINE_NUMBER_TEXT_SIZE: f32 = 12.0;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum DiffEvent {
     Begin {
@@ -333,7 +338,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                             Point::new(44.0, y + ROW_HEIGHT / 2.0),
                             HUNK_TEXT,
                             CODE_FONT,
-                            13.0,
+                            CODE_TEXT_SIZE,
                             alignment::Horizontal::Left,
                         );
                     });
@@ -354,7 +359,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                             Point::new(CODE_X - scroll_x, y + ROW_HEIGHT / 2.0),
                             code_color,
                             code_font,
-                            13.0,
+                            CODE_TEXT_SIZE,
                             alignment::Horizontal::Left,
                         );
                     });
@@ -367,7 +372,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                         Point::new(OLD_LINE_X, y + ROW_HEIGHT / 2.0),
                         MUTED,
                         CODE_FONT,
-                        12.0,
+                        LINE_NUMBER_TEXT_SIZE,
                         alignment::Horizontal::Right,
                     );
                 }
@@ -378,7 +383,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                         Point::new(NEW_LINE_X, y + ROW_HEIGHT / 2.0),
                         MUTED,
                         CODE_FONT,
-                        12.0,
+                        LINE_NUMBER_TEXT_SIZE,
                         alignment::Horizontal::Right,
                     );
                 }
@@ -388,7 +393,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                     Point::new(PREFIX_X, y + ROW_HEIGHT / 2.0),
                     code_color,
                     CODE_FONT,
-                    13.0,
+                    CODE_TEXT_SIZE,
                     alignment::Horizontal::Center,
                 );
 
@@ -401,7 +406,7 @@ impl canvas::Program<DiffEvent> for DiffCanvas<'_> {
                         Point::new(GUTTER_WIDTH / 2.0, y + ROW_HEIGHT / 2.0),
                         if selected { ACCENT } else { MUTED },
                         CODE_FONT,
-                        13.0,
+                        CODE_TEXT_SIZE,
                         alignment::Horizontal::Center,
                     );
                 }

@@ -17,6 +17,11 @@ pub(super) const DANGER: Color = Color::from_rgb8(238, 112, 130);
 pub(super) const WARNING: Color = Color::from_rgb8(238, 181, 86);
 pub(super) const COMMENT: Color = Color::from_rgb8(176, 133, 255);
 
+pub(super) const BUTTON_PADDING: [u16; 2] = [6, 9];
+pub(super) const PRIMARY_BUTTON_PADDING: [u16; 2] = [6, 10];
+pub(super) const TEXT_BUTTON_PADDING: [u16; 2] = [5, 7];
+pub(super) const ICON_BUTTON_SIZE: f32 = 28.0;
+
 fn border(color: Color, width: f32, radius: f32) -> Border {
     Border {
         color,
@@ -130,7 +135,7 @@ pub(super) fn subtle_button(_theme: &Theme, status: button::Status) -> button::S
         button::Status::Active => SURFACE,
     };
     let text = if matches!(status, button::Status::Disabled) {
-        MUTED.scale_alpha(0.6)
+        MUTED.scale_alpha(0.82)
     } else {
         FOREGROUND
     };

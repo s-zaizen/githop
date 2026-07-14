@@ -4,11 +4,12 @@ use iced::{Alignment, Element, Length};
 use super::Message;
 use super::components::{badge, comment_count_label, empty_state};
 use super::theme::{
-    DANGER, FOREGROUND, MUTED, SUCCESS, WARNING, input_style, panel_style, subtle_button,
+    BUTTON_PADDING, DANGER, FOREGROUND, MUTED, SUCCESS, input_style, panel_style, subtle_button,
     toggle_button_style,
 };
 use crate::model::{DiffFile, FileId, RepoPath};
 use crate::review_session::ReviewSession;
+use crate::typography::{BODY_SIZE, CAPTION_SIZE, MICRO_SIZE, PANEL_TITLE_SIZE};
 
 mod outline;
 mod rows;
@@ -18,13 +19,6 @@ use rows::{directory_group, file_row};
 
 pub(super) const FILTER_ID: &str = "file-filter";
 pub(super) const FILE_LIST_ID: &str = "changed-files-list";
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum FileNavigation {
-    Ordered(Vec<FileId>),
-    NoPathMatches,
-    AllMatchingViewed,
-}
 
 #[derive(Debug)]
 struct FileProjection<'a> {
@@ -41,6 +35,7 @@ impl FileProjection<'_> {
             .any(|row| matches!(row, OutlineRow::File { .. }))
     }
 
+    #[cfg(test)]
     fn ordered_file_ids(&self) -> Vec<FileId> {
         self.outline
             .iter()
@@ -64,7 +59,7 @@ impl ChangedFilesPanel {
         self.filter = value;
     }
 
-    pub(super) fn clear_search(&mut self) {
+    pub(super) fn reset_repository(&mut self) {
         self.filter.clear();
     }
 
@@ -74,18 +69,6 @@ impl ChangedFilesPanel {
 
     pub(super) fn set_hide_viewed(&mut self, hide_viewed: bool) {
         self.hide_viewed = hide_viewed;
-    }
-
-    pub(super) fn navigation(&self, session: &ReviewSession) -> FileNavigation {
-        let projection = self.project(session);
-        let order = projection.ordered_file_ids();
-        if !order.is_empty() {
-            FileNavigation::Ordered(order)
-        } else if projection.path_matches == 0 {
-            FileNavigation::NoPathMatches
-        } else {
-            FileNavigation::AllMatchingViewed
-        }
     }
 
     #[cfg(test)]
@@ -130,65 +113,62 @@ impl ChangedFilesPanel {
         session: &'a ReviewSession,
         draft_file: Option<FileId>,
         width: f32,
-        compact_labels: bool,
         path_columns: usize,
     ) -> Element<'a, Message> {
         let snapshot = session.snapshot();
         let review = session.review();
         let file_count = snapshot.files.len();
         let viewed_count = review.viewed.len().min(file_count);
-        let viewed_progress = viewed_progress(viewed_count, file_count, compact_labels);
+        let viewed_progress = viewed_progress(viewed_count, file_count);
         let additions: usize = snapshot.files.iter().map(|file| file.additions).sum();
         let deletions: usize = snapshot.files.iter().map(|file| file.deletions).sum();
         let projection = self.project(session);
         let hidden_count = projection.hidden_by_filter;
         let controls = (file_count > 0).then(|| {
             column![
-                text_input("Search changed files…", &self.filter)
+                text_input("Filter files…", &self.filter)
                     .id(FILTER_ID)
                     .on_input(Message::FileFilterChanged)
-                    .padding([7, 8])
-                    .size(12)
+                    .padding([6, 8])
+                    .size(BODY_SIZE)
                     .style(input_style),
                 row![
-                    button(
-                        text(if self.hide_viewed {
-                            "✓ Hide viewed"
-                        } else {
-                            "Hide viewed"
+                    button(text("Hide viewed").size(BODY_SIZE))
+                        .padding(BUTTON_PADDING)
+                        .style(move |theme, status| {
+                            toggle_button_style(theme, status, self.hide_viewed)
                         })
-                        .size(12)
-                    )
-                    .padding([6, 8])
-                    .style(move |theme, status| {
-                        toggle_button_style(theme, status, self.hide_viewed)
-                    })
-                    .on_press(Message::FileHideViewedChanged(!self.hide_viewed)),
-                    Space::new().width(Length::Fill),
-                    (hidden_count > 0).then(|| text(format!("{hidden_count} hidden"))
-                        .size(10)
-                        .color(WARNING)),
+                        .on_press(Message::FileHideViewedChanged(!self.hide_viewed)),
                 ]
-                .align_y(Alignment::Center),
+                .align_y(Alignment::Center)
+                .spacing(6),
             ]
             .spacing(6)
         });
 
         let heading = column![
             row![
-                text("Changed files").size(14).color(FOREGROUND),
+                text("Changed files")
+                    .size(PANEL_TITLE_SIZE)
+                    .color(FOREGROUND),
                 badge(file_count.to_string(), MUTED),
                 Space::new().width(Length::Fill),
-                text(viewed_progress).size(11).color(MUTED),
+                text(viewed_progress).size(CAPTION_SIZE).color(MUTED),
             ]
             .align_y(Alignment::Center)
             .spacing(6),
             row![
-                text(format!("+{additions}")).size(10).color(SUCCESS),
-                text(format!("−{deletions}")).size(10).color(DANGER),
+                text(format!("+{additions}"))
+                    .size(MICRO_SIZE)
+                    .color(SUCCESS),
+                text(format!("−{deletions}")).size(MICRO_SIZE).color(DANGER),
                 text(comment_count_label(session.comments().len()))
-                    .size(10)
+                    .size(MICRO_SIZE)
                     .color(MUTED),
+                Space::new().width(Length::Fill),
+                (hidden_count > 0).then(|| text(format!("{hidden_count} hidden"))
+                    .size(MICRO_SIZE)
+                    .color(MUTED)),
             ]
             .spacing(8),
             controls,
@@ -244,11 +224,14 @@ fn file_path_bytes(file: &DiffFile) -> &[u8] {
 fn no_visible_files(has_filter: bool, path_matches: usize) -> Element<'static, Message> {
     if path_matches == 0 {
         column![
-            empty_state("No matching files", "Try another path or clear the search."),
-            button("Clear search")
+            empty_state("No matching files", "Try another path or clear the filter."),
+            button("Clear filter")
+                .padding(BUTTON_PADDING)
                 .style(subtle_button)
                 .on_press(Message::FileFilterChanged(String::new())),
         ]
+        .width(Length::Fill)
+        .align_x(Alignment::Center)
         .spacing(10)
         .into()
     } else {
@@ -263,20 +246,19 @@ fn no_visible_files(has_filter: bool, path_matches: usize) -> Element<'static, M
         column![
             empty_state(title, description),
             button("Show viewed")
+                .padding(BUTTON_PADDING)
                 .style(subtle_button)
                 .on_press(Message::FileHideViewedChanged(false)),
         ]
+        .width(Length::Fill)
+        .align_x(Alignment::Center)
         .spacing(10)
         .into()
     }
 }
 
-fn viewed_progress(viewed: usize, total: usize, compact: bool) -> String {
-    if compact {
-        format!("✓ {viewed}")
-    } else {
-        format!("Viewed {viewed}/{total}")
-    }
+fn viewed_progress(viewed: usize, total: usize) -> String {
+    format!("Viewed {viewed}/{total}")
 }
 
 #[cfg(test)]

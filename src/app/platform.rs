@@ -1,5 +1,14 @@
 use std::path::PathBuf;
 
+#[cfg(target_os = "macos")]
+const COMMAND_PREFIX: &str = "⌘";
+#[cfg(not(target_os = "macos"))]
+const COMMAND_PREFIX: &str = "Ctrl+";
+
+pub(super) fn command_shortcut(key: &str) -> String {
+    format!("{COMMAND_PREFIX}{key}")
+}
+
 pub(super) fn load_cjk_font() -> Option<Vec<u8>> {
     [
         "/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc",

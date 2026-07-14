@@ -17,13 +17,6 @@ pub struct ReviewSession {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NextUnviewed {
-    Selected(FileId),
-    AllViewed,
-    CurrentRemainsUnviewed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SavedDraft {
     Created(CommentId),
     Updated(CommentId),
@@ -132,49 +125,6 @@ impl ReviewSession {
         }
         self.review.set_viewed(id, viewed);
         true
-    }
-
-    pub fn toggle_selected_viewed(&mut self) -> Option<bool> {
-        let id = self.selected_file?;
-        let viewed = !self.is_viewed(id);
-        self.review.set_viewed(id, viewed);
-        Some(viewed)
-    }
-
-    pub fn select_next_unviewed_in(&mut self, order: &[FileId]) -> NextUnviewed {
-        let Some(current) = self.selected_file else {
-            return NextUnviewed::AllViewed;
-        };
-        let known_files: BTreeSet<_> = self.snapshot.files.iter().map(|file| file.id).collect();
-        let mut seen = BTreeSet::new();
-        let order: Vec<_> = order
-            .iter()
-            .copied()
-            .filter(|id| known_files.contains(id) && seen.insert(*id))
-            .collect();
-        let current_position = order.iter().position(|id| *id == current);
-        let skip = current_position.map_or(0, |position| position + 1);
-        let take = if current_position.is_some() {
-            order.len().saturating_sub(1)
-        } else {
-            order.len()
-        };
-        let next = order
-            .iter()
-            .cycle()
-            .skip(skip)
-            .take(take)
-            .find(|id| !self.review.viewed.contains(id))
-            .copied();
-
-        if let Some(id) = next {
-            self.selected_file = Some(id);
-            NextUnviewed::Selected(id)
-        } else if current_position.is_some() && !self.is_viewed(current) {
-            NextUnviewed::CurrentRemainsUnviewed
-        } else {
-            NextUnviewed::AllViewed
-        }
     }
 
     pub fn comments(&self) -> &[ReviewComment] {

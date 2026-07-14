@@ -6,11 +6,10 @@ use super::super::components::{badge, elided_label_with_tooltip, owned_label_wit
 use super::super::theme::{COMMENT, DANGER, MUTED, SUCCESS, file_button_style, status_color};
 use crate::model::{DiffFile, RepoPath};
 use crate::review_session::ReviewSession;
+use crate::typography::{CAPTION_SIZE, SECTION_SIZE};
 
 const FILE_INDENT: f32 = 4.0;
 const GROUP_HEADER_EXTRA_COLUMNS: usize = 5;
-const FILE_LABEL_SIZE: f32 = 12.0;
-const FILE_META_SIZE: f32 = 10.0;
 
 pub(super) fn directory_group(path: RepoPath, path_columns: usize) -> Element<'static, Message> {
     let full_path = path.display().to_owned();
@@ -20,7 +19,7 @@ pub(super) fn directory_group(path: RepoPath, path_columns: usize) -> Element<'s
         path_columns
             .saturating_add(GROUP_HEADER_EXTRA_COLUMNS)
             .max(6),
-        FILE_LABEL_SIZE,
+        SECTION_SIZE,
         MUTED,
     );
     let content = row![directory_label, Space::new().width(Length::Fill),]
@@ -29,7 +28,7 @@ pub(super) fn directory_group(path: RepoPath, path_columns: usize) -> Element<'s
 
     container(content)
         .width(Length::Fill)
-        .padding([6, 8])
+        .padding([8, 9])
         .into()
 }
 
@@ -45,26 +44,24 @@ pub(super) fn file_row<'a>(
     let comments = session.comment_count_for(file.id);
     let reserved_columns = 5;
     let available_columns = path_columns.saturating_sub(reserved_columns).max(6);
-    let path = elided_label_with_tooltip(
-        label,
-        file.display_path(),
-        available_columns,
-        FILE_LABEL_SIZE,
-    );
+    let path =
+        elided_label_with_tooltip(label, file.display_path(), available_columns, SECTION_SIZE);
     let meta = row![
         text(format!("+{}", file.additions))
-            .size(FILE_META_SIZE)
+            .size(CAPTION_SIZE)
             .color(SUCCESS),
         text(format!("−{}", file.deletions))
-            .size(FILE_META_SIZE)
+            .size(CAPTION_SIZE)
             .color(DANGER),
         (comments > 0).then(|| text(format!("C{comments}"))
-            .size(FILE_META_SIZE)
+            .size(CAPTION_SIZE)
             .color(COMMENT)),
-        has_draft.then(|| text("●").size(FILE_META_SIZE).color(COMMENT)),
-        viewed.then(|| text("✓").size(FILE_META_SIZE).color(SUCCESS)),
+        has_draft.then(|| text("●").size(CAPTION_SIZE).color(COMMENT)),
+        viewed.then(|| text("✓").size(CAPTION_SIZE).color(SUCCESS)),
     ]
-    .spacing(7);
+    .spacing(7)
+    .wrap()
+    .vertical_spacing(2);
 
     let content = row![
         Space::new().width(FILE_INDENT),
@@ -76,7 +73,7 @@ pub(super) fn file_row<'a>(
 
     button(content)
         .width(Length::Fill)
-        .padding([7, 8])
+        .padding([9, 9])
         .style(move |theme, status| file_button_style(theme, status, selected))
         .on_press(Message::SelectFile(file.id))
         .into()

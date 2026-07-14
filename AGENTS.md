@@ -46,15 +46,15 @@ fixtures (test only) ─────────────┘
   the session keeps snapshot and review fields private.
 - `app.rs` is the Elm-style composition root. It routes semantic messages,
   coordinates cross-object transitions and effects, and assembles only the
-  top-level workspace, header, diff pane, and status bar.
+  top-level workspace, header, and diff pane.
 - `app/file_panel.rs` owns changed-file path/viewed filtering, deterministic raw
   Git-path ordering, the visible-file projection, and immediate-parent path
-  grouping. It may expose ordered `FileId` values to application orchestration
-  but must not mutate the review session.
+  grouping. It may expose ordered `FileId` values to
+  application orchestration but must not mutate the review session.
   `app/file_panel/outline.rs` projects sorted raw paths into full-path group
   headers plus file rows; `app/file_panel/rows.rs` renders those rows without
   owning interaction state.
-  `app/review_panel.rs` owns review-pane visibility, tab selection, delete
+  `app/review_panel.rs` owns review-pane tab selection, delete
   confirmation, and the comments/export subtree. Both borrow domain state while
   rendering; neither owns or mutates a `ReviewSession` or `DraftEditor`.
 - `app/repository.rs` owns the folder-pick, confirmation, loading, cancellation,
@@ -73,8 +73,9 @@ fixtures (test only) ─────────────┘
 - `app/diff_pane.rs` owns cached `DiffMetrics`, semantic drag state,
   cancellation generation, focused comment, and viewport offsets. Immediate
   pointer capture stays in `diff_view.rs`.
-- `app/theme.rs`, `platform.rs`, and `toast.rs` isolate styling, platform font
-  discovery, and timed-notice lifecycle from the composition root.
+- `app/theme.rs`, `platform.rs`, and `toast.rs` isolate styling and shared
+  control metrics, platform-specific labels/font discovery, and timed-notice
+  lifecycle from the composition root.
 - `typography.rs` owns embedded font bytes and stable iced font-family handles.
   Code-oriented modules may depend on it; it must not depend on application or
   domain state.
@@ -196,9 +197,19 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
 - Changed files are grouped by their full immediate-parent path. Do not render
   one row per directory component or add chevrons, descendant counters, or
   hidden-folder state; filtering rebuilds groups around matching files.
+- Application shortcuts for printable keys must require the platform primary
+  modifier so they never steal ordinary text from the filter or comment editor.
+  `Escape` cancels an active draft before it clears an active file filter.
 - Do not wrap `pick_list` or another overlay-producing control in `tooltip`.
   iced groups both overlays and paints the tooltip above the open menu. Keep
   interactive controls to one overlay surface at a time.
+- Use the semantic type scale from `typography.rs` instead of adding view-local
+  numeric text sizes. The compact UI baseline is 12 px body text, with 13 px
+  primary labels and 14–17 px headings. Changed-file path-group headers and file
+  labels use 14 px, and file metadata uses 11 px so groups remain easy to scan.
+- The diff Canvas is deliberately calibrated at 13 px code and 12 px line
+  numbers. If either size changes, update its row-height, character-width, clip,
+  and horizontal-scroll metrics together and cover the geometry with tests.
 - Visible interaction changes require focused regression tests for the affected
   press/move/release, cursor, reverse/mixed range, wheel, focus, or cancellation
   path.

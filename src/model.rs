@@ -114,14 +114,6 @@ impl FileStatus {
             Self::Deleted => "D",
         }
     }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Added => "added",
-            Self::Modified => "modified",
-            Self::Deleted => "deleted",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

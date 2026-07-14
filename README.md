@@ -12,11 +12,11 @@ AI.
 - Selectable branch-history points: branch tip and first-parent commits
 - Changed files grouped by immediate parent path, with deterministic ordering, search, and viewed-file filtering
 - Unified text diffs with full-width, multi-line drag selection and virtualized rendering
-- Saved line comments, edit/delete/jump actions, viewed-file progress, and deterministic AI Prompt export
+- Saved line comments, edit/delete/jump actions, viewed-file progress, and deterministic AI prompt export
 - Explicit preview-only states for binary, oversized, mode-only, symlink, submodule, and unsupported changes
 - Empty, loading, confirmation, cancellation, retry, and persistent error states
 - Generation checks for stale async results and Canvas events
-- Fixed snapshot indication after the app regains focus; use **Reload** to capture current repository state
+- Fixed snapshot indication after the app regains focus; use **Refresh** to capture current repository state
 
 Rename similarity is deliberately not inferred in this first backend. A rename
 is displayed deterministically as one deleted path and one added path.
@@ -27,11 +27,13 @@ is displayed deterministically as one deleted path and one added path.
 cargo run --release
 ```
 
-Choose **Open Repository**, then select a Git worktree or a folder inside one.
+Choose **Open repo**, then select a Git worktree or a folder inside one.
+Use `Cmd/Ctrl+O` to open another worktree, `Cmd/Ctrl+R` to refresh the fixed
+snapshot, and `Cmd/Ctrl+F` to focus the changed-file filter.
 Choose a local branch in the top bar, then choose the **From** and **To** points
 from that branch's first-parent history. Selecting an earlier commit as **From**
-and a later commit as **To** shows only their cumulative result, without
-exposing intermediate commit states. Working Tree is not exposed as a
+and a later commit as **To** shows only their cumulative result,
+without exposing intermediate commit states. Working Tree is not exposed as a
 comparison point. The initial comparison is the tip's first parent → tip; root
 and unborn branches start at tip → tip.
 Click any selectable diff line for one line, or drag vertically from anywhere
@@ -39,19 +41,20 @@ on the code row to select a range. Selecting a new range replaces the current
 draft; saved comments remain intact. `Escape` and **Cancel** discard only the
 active draft. Use `Shift` + wheel for horizontal scrolling.
 
-Changed Files groups each file under one full immediate-parent path. For
-example, `sample/ui/src/views/settings/profile/page.rs` appears under the single
-group `sample/ui/src/views/settings/profile`, not as one row per directory
-component. Root files remain ungrouped. Added, deleted, and modified states
-remain visible as row badges without splitting the list into categories.
-**Hide viewed** removes completed files and reports how many files the active
-search and viewed filter hide. **Next unviewed** follows the visible grouped
-path order.
+Changed Files groups each file under one full immediate-parent path, following
+the compact changeset-list pattern used by dedicated diff clients. For example,
+`sample/ui/src/views/settings/profile/page.rs` appears under the single group
+`sample/ui/src/views/settings/profile`, not as one row per directory component.
+Root files remain ungrouped.
+Added, deleted, and modified states remain visible as file badges without
+splitting the list into change-type categories. Search rebuilds the visible
+parent-path groups. **Hide viewed** removes completed files and reports how many
+files the active filter and viewed filter hide.
 
-Changing the branch or either comparison point, reloading, or opening another
+Changing the branch or either comparison point, refreshing, or opening another
 repository never silently carries line anchors into a new snapshot. A dirty
 draft blocks the operation, and saved comments or viewed state require
-confirmation before they are cleared. Reload preserves the selected branch and
+confirmation before they are cleared. Refresh preserves the selected branch and
 both points; opening another repository starts from its current branch's first
 parent → tip comparison.
 
@@ -98,7 +101,7 @@ future submodule-aware backend.
 
 ## Typography and licenses
 
-Diffs, repository paths, line anchors, and AI Prompt previews use the bundled
+Diffs, repository paths, line anchors, and AI prompt previews use the bundled
 JetBrains Mono NL 2.304 Regular font. The NL variant keeps source operators
 literal instead of applying programming ligatures. Prose controls retain the
 default sans-serif UI font, with the existing platform CJK fallback for Japanese
@@ -116,7 +119,7 @@ The application uses Rust responsibility objects and explicit state machines:
 
 - `ReviewSession` owns the immutable snapshot and saved review transitions.
 - `DraftEditor` owns the idle/new/editing draft lifecycle.
-- `RepositoryLoad` owns folder-pick, confirmation, loading, cancellation, retry, comparison requests, and failure states.
+- `RepositoryLoad` owns folder-pick, confirmation, loading, cancellation, retry, and failure states.
 - The `backend` modules own safe repository discovery, status planning, bounded content loading, and diff projection.
 - `DiffPaneState` owns metrics, scrolling, focus, and drag cancellation state.
 - `diff_view` owns transient Canvas pointer capture and virtualized painting.

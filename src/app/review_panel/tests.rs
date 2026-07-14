@@ -1,20 +1,13 @@
 use super::*;
 
 #[test]
-fn tab_visibility_and_delete_confirmation_have_explicit_transitions() {
+fn tab_and_delete_confirmation_have_explicit_transitions() {
     let mut panel = ReviewPanelState::default();
-    assert!(panel.is_open());
     assert_eq!(panel.tab, ReviewTab::Comments);
 
     panel.open_export();
     assert_eq!(panel.tab, ReviewTab::Export);
-    assert!(!panel.try_close(true));
-    assert!(panel.is_open());
-
-    assert!(panel.try_close(false));
-    assert!(!panel.is_open());
     panel.open_comments();
-    assert!(panel.is_open());
     assert_eq!(panel.tab, ReviewTab::Comments);
 
     let id = CommentId(7);
@@ -22,4 +15,11 @@ fn tab_visibility_and_delete_confirmation_have_explicit_transitions() {
     assert_eq!(panel.pending_delete(), Some(id));
     panel.clear_delete();
     assert_eq!(panel.pending_delete(), None);
+}
+
+#[test]
+fn count_labels_use_singular_and_plural_forms() {
+    assert_eq!(count_label(0, "file", "files"), "0 files");
+    assert_eq!(count_label(1, "file", "files"), "1 file");
+    assert_eq!(count_label(2, "file", "files"), "2 files");
 }

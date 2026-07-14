@@ -6,7 +6,7 @@ use iced::{Alignment, Element, Length};
 use super::Message;
 use super::theme::*;
 use crate::backend::ComparisonSelection;
-use crate::typography::CODE_FONT;
+use crate::typography::{BODY_SIZE, CAPTION_SIZE, CODE_FONT, DIALOG_TITLE_SIZE, SECTION_SIZE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LoadGeneration(u64);
@@ -271,11 +271,11 @@ impl RepositoryLoad {
             LoadView::Picking => (
                 container(
                     column![
-                        text("Choose a repository folder")
-                            .size(14)
+                        text("Choose a local Git repository")
+                            .size(SECTION_SIZE)
                             .color(FOREGROUND),
                         text("Waiting for the system folder dialog…")
-                            .size(11)
+                            .size(CAPTION_SIZE)
                             .color(MUTED),
                     ]
                     .spacing(5),
@@ -289,19 +289,23 @@ impl RepositoryLoad {
                 container(
                     row![
                         column![
-                            text("Loading repository…").size(14).color(FOREGROUND),
+                            text("Building review snapshot…")
+                                .size(SECTION_SIZE)
+                                .color(FOREGROUND),
                             repository_path(path, 34.0),
                         ]
-                        .spacing(5),
-                        Space::new().width(Length::Fill),
+                        .spacing(5)
+                        .width(Length::Fill),
                         button("Cancel")
-                            .padding([5, 9])
+                            .padding(BUTTON_PADDING)
                             .style(subtle_button)
                             .on_press(Message::CancelRepositoryLoad),
                     ]
                     .align_y(Alignment::Center)
                     .spacing(12),
                 )
+                .width(Length::Fill)
+                .max_width(620)
                 .padding([11, 14])
                 .style(surface_style)
                 .into(),
@@ -310,23 +314,26 @@ impl RepositoryLoad {
             LoadView::Confirming { path, comparison } => (
                 container(
                     column![
-                        text("Start a new review?").size(16).color(FOREGROUND),
+                        text("Start a new review?")
+                            .size(DIALOG_TITLE_SIZE)
+                            .color(FOREGROUND),
                         text("The current saved comments and viewed state will be cleared.")
-                            .size(12)
+                            .size(BODY_SIZE)
                             .color(WARNING),
                         text(comparison.to_string())
                             .font(CODE_FONT)
-                            .size(12)
+                            .size(BODY_SIZE)
                             .wrapping(text::Wrapping::WordOrGlyph)
                             .color(FOREGROUND),
                         repository_path(path, 68.0),
                         row![
+                            Space::new().width(Length::Fill),
                             button("Cancel")
-                                .padding([7, 11])
+                                .padding(BUTTON_PADDING)
                                 .style(subtle_button)
                                 .on_press(Message::CancelRepositoryLoad),
                             button("Start new review")
-                                .padding([7, 11])
+                                .padding(PRIMARY_BUTTON_PADDING)
                                 .style(accent_button)
                                 .on_press(Message::ConfirmRepositoryLoad),
                         ]
@@ -343,16 +350,19 @@ impl RepositoryLoad {
             LoadView::Failed { path, message } => (
                 container(
                     column![
-                        text("Could not load repository").size(16).color(DANGER),
+                        text("Could not build review snapshot")
+                            .size(DIALOG_TITLE_SIZE)
+                            .color(DANGER),
                         repository_error(message),
                         repository_path(path, 68.0),
                         row![
+                            Space::new().width(Length::Fill),
                             button("Dismiss")
-                                .padding([7, 11])
+                                .padding(BUTTON_PADDING)
                                 .style(subtle_button)
                                 .on_press(Message::CancelRepositoryLoad),
                             button("Retry")
-                                .padding([7, 11])
+                                .padding(PRIMARY_BUTTON_PADDING)
                                 .style(accent_button)
                                 .on_press(Message::RetryRepositoryLoad),
                         ]
@@ -425,7 +435,7 @@ fn repository_path(path: &Path, height: f32) -> Element<'static, Message> {
     scrollable(
         text(path.to_string_lossy().into_owned())
             .font(CODE_FONT)
-            .size(10)
+            .size(CAPTION_SIZE)
             .wrapping(text::Wrapping::WordOrGlyph)
             .color(MUTED),
     )
@@ -434,13 +444,16 @@ fn repository_path(path: &Path, height: f32) -> Element<'static, Message> {
 }
 
 fn repository_error(message: &str) -> Element<'static, Message> {
-    scrollable(
-        text(message.to_owned())
-            .size(12)
-            .wrapping(text::Wrapping::WordOrGlyph)
-            .color(FOREGROUND),
+    container(
+        scrollable(
+            text(message.to_owned())
+                .size(BODY_SIZE)
+                .wrapping(text::Wrapping::WordOrGlyph)
+                .color(FOREGROUND),
+        )
+        .height(Length::Shrink),
     )
-    .height(Length::Fixed(180.0))
+    .max_height(180)
     .into()
 }
 

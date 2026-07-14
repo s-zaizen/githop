@@ -43,48 +43,6 @@ fn validation_rejects_line_rows_on_non_text_content() {
 }
 
 #[test]
-fn selects_the_next_unviewed_file_without_looping_to_current() {
-    let mut session = session();
-    let order = [FileId(0), FileId(1), FileId(2), FileId(3)];
-    assert_eq!(
-        session.select_next_unviewed_in(&order),
-        NextUnviewed::Selected(FileId(1))
-    );
-    for id in [FileId(0), FileId(2), FileId(3)] {
-        assert!(session.set_viewed(id, true));
-    }
-    assert_eq!(
-        session.select_next_unviewed_in(&order),
-        NextUnviewed::CurrentRemainsUnviewed
-    );
-    assert!(session.set_viewed(FileId(1), true));
-    assert_eq!(
-        session.select_next_unviewed_in(&order),
-        NextUnviewed::AllViewed
-    );
-}
-
-#[test]
-fn selects_next_unviewed_from_an_explicit_visible_order() {
-    let mut session = session();
-
-    assert_eq!(
-        session.select_next_unviewed_in(&[FileId(0), FileId(3), FileId(2), FileId(1)]),
-        NextUnviewed::Selected(FileId(3))
-    );
-}
-
-#[test]
-fn an_order_that_hides_current_selects_the_first_visible_unviewed_file() {
-    let mut session = session();
-
-    assert_eq!(
-        session.select_next_unviewed_in(&[FileId(999), FileId(2), FileId(2)]),
-        NextUnviewed::Selected(FileId(2))
-    );
-}
-
-#[test]
 fn validates_comment_anchors_at_the_session_boundary() {
     let mut session = session();
     let file = session.file(FileId(0)).expect("fixture file");

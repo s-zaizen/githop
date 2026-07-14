@@ -18,9 +18,11 @@ mod theme;
 mod toast;
 mod workspace_layout;
 
-use self::components::{badge, comment_count_label, elided_label, empty_state, middle_elide};
+use self::components::{
+    badge, centered_icon, comment_count_label, elided_label, empty_state, middle_elide,
+};
 use self::diff_pane::DiffPaneState;
-use self::file_panel::{ChangedFilesPanel, FILE_LIST_ID, FILTER_ID, FileNavigation};
+use self::file_panel::{ChangedFilesPanel, FILE_LIST_ID, FILTER_ID};
 use self::platform::{load_cjk_font, pick_repository};
 #[cfg(test)]
 use self::repository::LoadView;
@@ -30,7 +32,7 @@ use self::theme::*;
 use self::toast::ToastState;
 use self::workspace_layout::{
     COMPACT_WORKSPACE_WIDTH, DEFAULT_WORKSPACE_HEIGHT, DEFAULT_WORKSPACE_WIDTH, DIFF_PANEL_PADDING,
-    MIN_WORKSPACE_HEIGHT, STATUS_BAR_HEIGHT, TOP_BAR_HEIGHT, WorkspaceLayout,
+    MIN_WORKSPACE_HEIGHT, TOP_BAR_HEIGHT, WorkspaceLayout,
 };
 
 #[cfg(test)]
@@ -47,8 +49,11 @@ use crate::markdown::MarkdownExporter;
 #[cfg(test)]
 use crate::model::RepoPath;
 use crate::model::{CommentId, DiffSnapshot, FileId, LineRange, ReviewState};
-use crate::review_session::{NextUnviewed, ReviewSession, SavedDraft};
-use crate::typography::{CODE_FONT, CODE_FONT_BYTES};
+use crate::review_session::{ReviewSession, SavedDraft};
+use crate::typography::{
+    BODY_SIZE, BRAND_SIZE, CAPTION_SIZE, CODE_FONT, CODE_FONT_BYTES, DIALOG_TITLE_SIZE, MICRO_SIZE,
+    PRIMARY_SIZE, SECTION_SIZE,
+};
 
 struct GithopApp {
     session: ReviewSession,
@@ -87,11 +92,8 @@ enum Message {
     FileHideViewedChanged(bool),
     SelectFile(FileId),
     SetViewed(FileId, bool),
-    ToggleViewedCurrent,
-    SelectNextUnviewed,
     OpenComments,
     OpenExport,
-    CloseReview,
     ReturnToDraft,
     ShowDraftLines,
     DraftAction(text_editor::Action),
@@ -110,6 +112,44 @@ enum Message {
         workspace_generation: u64,
         event: DiffEvent,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyboardShortcut {
+    OpenRepository,
+    ReloadRepository,
+    FocusFileFilter,
+    Escape,
+}
+
+fn keyboard_shortcut(
+    key: keyboard::Key<&str>,
+    modifiers: keyboard::Modifiers,
+    repeat: bool,
+) -> Option<KeyboardShortcut> {
+    if repeat {
+        return None;
+    }
+
+    if modifiers.is_empty() && matches!(key, keyboard::Key::Named(key::Named::Escape)) {
+        return Some(KeyboardShortcut::Escape);
+    }
+    if modifiers != keyboard::Modifiers::COMMAND {
+        return None;
+    }
+
+    match key {
+        keyboard::Key::Character(character) if character.eq_ignore_ascii_case("o") => {
+            Some(KeyboardShortcut::OpenRepository)
+        }
+        keyboard::Key::Character(character) if character.eq_ignore_ascii_case("r") => {
+            Some(KeyboardShortcut::ReloadRepository)
+        }
+        keyboard::Key::Character(character) if character.eq_ignore_ascii_case("f") => {
+            Some(KeyboardShortcut::FocusFileFilter)
+        }
+        _ => None,
+    }
 }
 
 impl Message {
@@ -135,6 +175,10 @@ pub(super) fn run() -> iced::Result {
         .title("githop")
         .theme(Theme::Dark)
         .subscription(GithopApp::subscription)
+        .settings(iced::Settings {
+            default_text_size: BODY_SIZE.into(),
+            ..iced::Settings::default()
+        })
         .window(window::Settings {
             size: Size::new(DEFAULT_WORKSPACE_WIDTH, DEFAULT_WORKSPACE_HEIGHT),
             min_size: Some(Size::new(COMPACT_WORKSPACE_WIDTH, MIN_WORKSPACE_HEIGHT)),
@@ -153,15 +197,16 @@ pub(super) fn run() -> iced::Result {
 impl GithopApp {
     fn boot() -> (Self, Task<Message>) {
         let snapshot = DiffSnapshot {
-            repository: "No repository selected".into(),
+            repository: "No repository open".into(),
             from_label: String::new(),
             to_label: String::new(),
             snapshot_id: String::new(),
             files: Vec::new(),
         };
-        let mut app = Self::from_snapshot(snapshot, ReviewState::default(), None, 1);
-        app.review_panel.try_close(false);
-        (app, Task::none())
+        (
+            Self::from_snapshot(snapshot, ReviewState::default(), None, 1),
+            Task::none(),
+        )
     }
 
     #[cfg(test)]
@@ -247,17 +292,8 @@ impl GithopApp {
             Message::SetViewed(file_id, viewed) => {
                 self.session.set_viewed(file_id, viewed);
             }
-            Message::ToggleViewedCurrent => {
-                self.session.toggle_selected_viewed();
-            }
-            Message::SelectNextUnviewed => self.select_next_unviewed(),
             Message::OpenComments => self.review_panel.open_comments(),
             Message::OpenExport => self.review_panel.open_export(),
-            Message::CloseReview => {
-                if !self.review_panel.try_close(self.has_unsaved_draft()) {
-                    self.set_toast("Save or cancel the draft before closing");
-                }
-            }
             Message::ReturnToDraft => {
                 self.review_panel.open_comments();
                 return Task::batch([
@@ -303,7 +339,7 @@ impl GithopApp {
                         self.session.review(),
                         self.session.is_snapshot_stale(),
                     );
-                    self.set_toast("AI Prompt copied to clipboard");
+                    self.set_toast("AI prompt copied to clipboard");
                     return iced::clipboard::write(markdown);
                 }
             }
@@ -359,7 +395,7 @@ impl GithopApp {
             return Task::none();
         }
         let Some(path) = self.repository_root.clone() else {
-            self.set_toast("Open a repository before reloading");
+            self.set_toast("Open a repository before refreshing");
             return Task::none();
         };
         let needs_confirmation = self.has_saved_review();
@@ -490,15 +526,7 @@ impl GithopApp {
                 return Task::none();
             }
         };
-        let mut review_panel = ReviewPanelState::default();
-        if !session
-            .snapshot()
-            .files
-            .iter()
-            .any(crate::model::DiffFile::has_selectable_rows)
-        {
-            review_panel.try_close(false);
-        }
+        let review_panel = ReviewPanelState::default();
         if !self.repository_load.finish(generation) {
             return Task::none();
         }
@@ -508,16 +536,16 @@ impl GithopApp {
         self.repository_root = Some(root);
         self.comparison = comparison;
         self.workspace_generation = next_workspace_generation;
-        self.files.clear_search();
+        self.files.reset_repository();
         self.draft = DraftEditor::default();
         self.review_panel = review_panel;
-        self.set_toast("Repository loaded");
+        self.set_toast("Review snapshot loaded");
         operation::snap_to(FILE_LIST_ID, operation::RelativeOffset::START)
     }
 
     fn can_replace_repository(&mut self) -> bool {
         if self.has_unsaved_draft() {
-            self.set_toast("Save or cancel the draft before changing repositories");
+            self.set_toast("Save or cancel the draft before starting another review");
             false
         } else {
             true
@@ -538,21 +566,32 @@ impl GithopApp {
             }
             return Task::none();
         }
-        let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+        let Event::Keyboard(keyboard::Event::KeyPressed {
+            key,
+            modifiers,
+            repeat,
+            ..
+        }) = event
+        else {
+            return Task::none();
+        };
+        let Some(shortcut) = keyboard_shortcut(key.as_ref(), modifiers, repeat) else {
             return Task::none();
         };
 
-        match key.as_ref() {
-            keyboard::Key::Character("/") if modifiers.is_empty() => operation::focus(FILTER_ID),
-            keyboard::Key::Character(character)
-                if character.eq_ignore_ascii_case("v") && modifiers.is_empty() =>
-            {
-                self.update(Message::ToggleViewedCurrent)
+        match shortcut {
+            KeyboardShortcut::OpenRepository => self.update(Message::OpenRepository),
+            KeyboardShortcut::ReloadRepository => self.update(Message::ReloadRepository),
+            KeyboardShortcut::FocusFileFilter => operation::focus(FILTER_ID),
+            KeyboardShortcut::Escape => {
+                if self.draft.is_active() {
+                    self.update(Message::CancelDraft)
+                } else if self.files.has_filter() {
+                    self.update(Message::FileFilterChanged(String::new()))
+                } else {
+                    Task::none()
+                }
             }
-            keyboard::Key::Named(key::Named::Escape) if self.draft.is_active() => {
-                self.update(Message::CancelDraft)
-            }
-            _ => Task::none(),
         }
     }
 
@@ -658,35 +697,6 @@ impl GithopApp {
         }
     }
 
-    fn select_next_unviewed(&mut self) {
-        let order = match self.files.navigation(&self.session) {
-            FileNavigation::Ordered(order) => order,
-            FileNavigation::NoPathMatches => {
-                self.set_toast("No matching files to review");
-                return;
-            }
-            FileNavigation::AllMatchingViewed => {
-                self.set_toast(if self.files.has_filter() {
-                    "All matching files are viewed"
-                } else {
-                    "All changed files are viewed"
-                });
-                return;
-            }
-        };
-        match self.session.select_next_unviewed_in(&order) {
-            NextUnviewed::Selected(file_id) => self.select_file(file_id),
-            NextUnviewed::AllViewed => self.set_toast(if self.files.has_filter() {
-                "All matching files are viewed"
-            } else {
-                "All changed files are viewed"
-            }),
-            NextUnviewed::CurrentRemainsUnviewed => {
-                self.set_toast("No other unviewed files; the current file is still unviewed");
-            }
-        }
-    }
-
     fn has_unsaved_draft(&self) -> bool {
         self.draft.is_dirty()
     }
@@ -730,7 +740,7 @@ impl GithopApp {
             self.diff_pane.reveal_row(file, row);
         }
         if self.has_unsaved_draft() {
-            self.set_toast("Draft remains pinned; use Show lines to return to it");
+            self.set_toast("Draft remains pinned; use Show selection to return to it");
         }
     }
 
@@ -763,44 +773,45 @@ impl GithopApp {
     }
 
     fn workspace(&self, size: Size) -> Element<'_, Message> {
-        let review_open = self.repository_root.is_some() && self.review_panel.is_open();
-        let layout = WorkspaceLayout::for_width(size.width, review_open);
+        let has_repository = self.repository_root.is_some();
+        let layout = WorkspaceLayout::for_width(size.width, has_repository);
         let draft_file = self.draft.anchor().map(|anchor| anchor.file_id);
-        let body: Element<'_, Message> = if self.repository_root.is_some() {
+        let body: Element<'_, Message> = if has_repository {
             row![
                 self.files.view(
                     &self.session,
                     draft_file,
                     layout.file_panel,
-                    layout.compact_labels,
                     layout.file_path_columns,
                 ),
-                self.diff_panel(layout.compact_labels, layout.diff_path_columns),
-                review_open.then(|| self.review_panel.view(
+                self.diff_panel(layout.compact_diff_header, layout.diff_path_columns),
+                self.review_panel.view(
                     layout.review_panel,
                     &self.session,
                     &self.draft,
                     &self.diff_pane,
                     &self.exporter,
-                ))
+                )
             ]
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
         } else {
-            self.diff_panel(layout.compact_labels, layout.diff_path_columns)
+            self.diff_panel(layout.compact_diff_header, layout.diff_path_columns)
         };
 
-        let application = column![self.top_bar(layout), body, self.status_bar()]
+        let application = column![self.top_bar(layout), body]
             .width(Length::Fill)
             .height(Length::Fill);
 
         let toast_layer: Element<'_, Message> = if let Some(message) = self.toast.message() {
             let notice = container(
                 row![
-                    text(message).size(13),
-                    button(text("×").size(15))
-                        .padding([2, 7])
+                    text(message).size(PRIMARY_SIZE),
+                    button(centered_icon("×", 15.0))
+                        .width(ICON_BUTTON_SIZE)
+                        .height(ICON_BUTTON_SIZE)
+                        .padding(0)
                         .style(button::text)
                         .on_press(Message::DismissToast)
                 ]
@@ -813,7 +824,7 @@ impl GithopApp {
             container(notice)
                 .width(Length::Fill)
                 .height(Length::Fill)
-                .padding(iced::Padding::default().bottom(34))
+                .padding(iced::Padding::default().bottom(12.0))
                 .align_x(iced::alignment::Horizontal::Center)
                 .align_y(iced::alignment::Vertical::Bottom)
                 .into()
@@ -833,11 +844,10 @@ impl GithopApp {
     }
 
     fn top_bar(&self, layout: WorkspaceLayout) -> Element<'_, Message> {
-        let compact_labels = layout.compact_labels;
         let snapshot = self.session.snapshot();
         let has_repository = self.repository_root.is_some();
         let busy = self.repository_load.blocks_workspace();
-        let logo = container(text("G").size(17).color(Color::WHITE))
+        let logo = container(text("G").size(BRAND_SIZE).color(Color::WHITE))
             .width(30)
             .height(30)
             .align_x(iced::alignment::Horizontal::Center)
@@ -845,17 +855,26 @@ impl GithopApp {
             .style(logo_style);
 
         let repository_name: Element<'_, Message> = if has_repository {
-            text(middle_elide(snapshot.repository.as_str(), 20))
-                .size(10)
+            text(middle_elide(snapshot.repository.as_str(), 16))
+                .size(CAPTION_SIZE)
                 .color(MUTED)
                 .into()
         } else {
-            text("No repository selected").size(10).color(MUTED).into()
+            text("No repository open")
+                .size(CAPTION_SIZE)
+                .color(MUTED)
+                .into()
         };
-        let identity =
-            column![text("githop").size(16).color(FOREGROUND), repository_name,].spacing(1);
+        let identity: Element<'_, Message> = column![
+            text("githop").size(DIALOG_TITLE_SIZE).color(FOREGROUND),
+            repository_name,
+        ]
+        .spacing(1)
+        .into();
 
         let comparison_controls: Element<'_, Message> = if has_repository {
+            let branch_width = layout.branch_picker;
+            let point_width = layout.point_picker;
             container(
                 row![
                     pick_list(
@@ -863,9 +882,9 @@ impl GithopApp {
                         self.comparison.selected_branch(),
                         Message::SelectComparisonBranch,
                     )
-                    .width(layout.branch_picker)
+                    .width(branch_width)
                     .padding([6, 8])
-                    .text_size(12)
+                    .text_size(BODY_SIZE)
                     .font(CODE_FONT)
                     .menu_height(360)
                     .style(comparison_picker_style),
@@ -874,21 +893,21 @@ impl GithopApp {
                         self.comparison.selected_a(),
                         Message::SelectComparisonA,
                     )
-                    .width(layout.point_picker)
+                    .width(point_width)
                     .padding([6, 8])
-                    .text_size(12)
+                    .text_size(BODY_SIZE)
                     .font(CODE_FONT)
                     .menu_height(360)
                     .style(comparison_picker_style),
-                    text("→").color(MUTED).size(13),
+                    text("→").size(PRIMARY_SIZE).color(MUTED),
                     pick_list(
                         self.comparison.b_options(),
                         self.comparison.selected_b(),
                         Message::SelectComparisonB,
                     )
-                    .width(layout.point_picker)
+                    .width(point_width)
                     .padding([6, 8])
-                    .text_size(12)
+                    .text_size(BODY_SIZE)
                     .font(CODE_FONT)
                     .menu_height(360)
                     .style(comparison_picker_style),
@@ -898,40 +917,24 @@ impl GithopApp {
             )
             .into()
         } else {
-            text("Local review").size(11).color(MUTED).into()
+            container(text("Local review").size(BODY_SIZE).color(MUTED))
+                .padding([5, 8])
+                .style(surface_style)
+                .into()
         };
 
-        let draft = self
-            .has_unsaved_draft()
-            .then(|| badge("Unsaved draft", COMMENT));
-        let stale = self
-            .session
-            .is_snapshot_stale()
-            .then(|| badge("Refresh recommended", WARNING));
+        let draft = self.has_unsaved_draft().then(|| badge("Draft", COMMENT));
 
         let controls: Element<'_, Message> = if has_repository {
-            let review_open = self.review_panel.is_open();
             row![
-                button(if compact_labels {
-                    "Open"
-                } else {
-                    "Open Repository"
-                })
-                .padding([6, 9])
-                .style(subtle_button)
-                .on_press_maybe((!busy).then_some(Message::OpenRepository)),
-                button("Reload")
-                    .padding([6, 9])
+                button(text("Open repo").size(BODY_SIZE))
+                    .padding(BUTTON_PADDING)
+                    .style(subtle_button)
+                    .on_press_maybe((!busy).then_some(Message::OpenRepository)),
+                button(text("Refresh").size(BODY_SIZE))
+                    .padding(BUTTON_PADDING)
                     .style(subtle_button)
                     .on_press_maybe((!busy).then_some(Message::ReloadRepository)),
-                button("AI Prompt")
-                    .padding([6, 10])
-                    .style(subtle_button)
-                    .on_press_maybe((!busy).then_some(Message::OpenExport)),
-                button(text(format!("Review · {}", self.session.comments().len())))
-                    .padding([6, 11])
-                    .style(move |theme, status| { toggle_button_style(theme, status, review_open) })
-                    .on_press_maybe((!busy).then_some(Message::OpenComments)),
             ]
             .spacing(6)
             .align_y(Alignment::Center)
@@ -945,7 +948,6 @@ impl GithopApp {
                 logo,
                 identity,
                 comparison_controls,
-                stale,
                 draft,
                 Space::new().width(Length::Fill),
                 controls,
@@ -956,6 +958,7 @@ impl GithopApp {
         .height(TOP_BAR_HEIGHT)
         .width(Length::Fill)
         .padding([6, 8])
+        .align_y(iced::alignment::Vertical::Center)
         .style(panel_style)
         .into()
     }
@@ -965,11 +968,11 @@ impl GithopApp {
             return container(
                 column![
                     empty_state(
-                        "Review a local repository",
-                        "Open a Git worktree to review its branch and local changes.",
+                        "Review a local Git repository",
+                        "Open a repository, then choose a local history and comparison range.",
                     ),
-                    button("Open Repository")
-                        .padding([8, 13])
+                    button("Open repo")
+                        .padding(PRIMARY_BUTTON_PADDING)
                         .style(accent_button)
                         .on_press_maybe(
                             (!self.repository_load.blocks_workspace())
@@ -1009,32 +1012,20 @@ impl GithopApp {
         };
         let comment_count = self.session.comment_count_for(file.id);
         let viewed = self.session.is_viewed(file.id);
-        let path = elided_label(file.display_path(), path_columns, 13.0);
-        let next_unviewed_label = if compact_labels {
-            "Next"
-        } else {
-            "Next unviewed"
-        };
+        let path = elided_label(file.display_path(), path_columns, PRIMARY_SIZE);
         let mut diff_hint = if !file.content.is_text() {
-            format!(
-                "{} · Preview only · Mark Viewed when reviewed",
-                file.status.label()
-            )
+            "Content preview unavailable · Mark as viewed when done".to_owned()
         } else if !file.has_selectable_rows() {
-            format!(
-                "{} · Empty text change · No selectable lines",
-                file.status.label()
-            )
+            "No selectable lines · Mark as viewed when done".to_owned()
         } else if compact_labels {
             format!(
-                "{} · {} rows · Drag lines · ⇧ wheel ↔",
+                "{} · {} rows · Drag to comment",
                 file.language,
                 file.rows.len()
             )
         } else {
             format!(
-                "{} · {} · {} rows · Drag any diff line · Shift+wheel horizontally",
-                file.status.label(),
+                "{} · {} rows · Drag lines to comment · Shift+wheel to pan horizontally",
                 file.language,
                 file.rows.len()
             )
@@ -1047,23 +1038,32 @@ impl GithopApp {
                 badge(file.status.badge(), status_color(file.status)),
                 path,
                 Space::new().width(Length::Fill),
-                text(format!("+{}", file.additions)).size(10).color(SUCCESS),
-                text(format!("−{}", file.deletions)).size(10).color(DANGER),
+                text(format!("+{}", file.additions))
+                    .size(MICRO_SIZE)
+                    .color(SUCCESS),
+                text(format!("−{}", file.deletions))
+                    .size(MICRO_SIZE)
+                    .color(DANGER),
                 (comment_count > 0).then(|| badge(comment_count_label(comment_count), COMMENT)),
             ]
             .align_y(Alignment::Center)
             .spacing(7),
             row![
-                button(text(if viewed { "✓ Viewed" } else { "Viewed" }).size(12))
-                    .padding([6, 8])
-                    .style(move |theme, status| toggle_button_style(theme, status, viewed))
-                    .on_press(Message::SetViewed(file.id, !viewed)),
-                button(next_unviewed_label)
-                    .padding([6, 8])
-                    .style(subtle_button)
-                    .on_press(Message::SelectNextUnviewed),
-                text("·").color(MUTED),
-                text(diff_hint).size(11).color(MUTED),
+                button(
+                    row![
+                        container(text(if viewed { "✓" } else { " " }).size(BODY_SIZE))
+                            .width(14)
+                            .align_x(iced::alignment::Horizontal::Center),
+                        text("Viewed").size(BODY_SIZE),
+                    ]
+                    .align_y(Alignment::Center)
+                    .spacing(4),
+                )
+                .padding(BUTTON_PADDING)
+                .style(move |theme, status| toggle_button_style(theme, status, viewed))
+                .on_press(Message::SetViewed(file.id, !viewed)),
+                Space::new().width(Length::Fill),
+                text(diff_hint).size(BODY_SIZE).color(MUTED),
             ]
             .align_y(Alignment::Center)
             .spacing(7),
@@ -1077,15 +1077,18 @@ impl GithopApp {
                     rule::horizontal(1),
                     container(
                         column![
-                            text("Preview unavailable").size(13).color(FOREGROUND),
-                            text(description).size(11).color(MUTED),
+                            text("Content preview unavailable")
+                                .size(SECTION_SIZE)
+                                .color(FOREGROUND),
+                            text(description).size(BODY_SIZE).color(MUTED),
                         ]
                         .align_x(Alignment::Center)
                         .spacing(5),
                     )
                     .width(Length::Fill)
+                    .height(Length::Fill)
                     .padding([24, 12])
-                    .center_x(Length::Fill)
+                    .center(Length::Fill)
                     .style(surface_style),
                 ]
                 .spacing(6),
@@ -1103,17 +1106,20 @@ impl GithopApp {
                     rule::horizontal(1),
                     container(
                         column![
-                            text("Empty text change").size(13).color(FOREGROUND),
-                            text("This file has no lines to select. Mark it Viewed when reviewed.")
-                                .size(11)
+                            text("Empty text change")
+                                .size(SECTION_SIZE)
+                                .color(FOREGROUND),
+                            text("This file has no lines to select. Mark it as viewed when you're done.")
+                                .size(BODY_SIZE)
                                 .color(MUTED),
                         ]
                         .align_x(Alignment::Center)
                         .spacing(5),
                     )
                     .width(Length::Fill)
+                    .height(Length::Fill)
                     .padding([24, 12])
-                    .center_x(Length::Fill)
+                    .center(Length::Fill)
                     .style(surface_style),
                 ]
                 .spacing(6),
@@ -1167,35 +1173,6 @@ impl GithopApp {
             .padding(DIFF_PANEL_PADDING)
             .style(canvas_style)
             .into()
-    }
-
-    fn status_bar(&self) -> Element<'_, Message> {
-        let snapshot_id = if self.repository_root.is_some() {
-            self.session.snapshot().snapshot_id.as_str()
-        } else {
-            "No repository selected"
-        };
-        container(
-            row![
-                text(snapshot_id).font(CODE_FONT).size(10).color(MUTED),
-                self.session.is_snapshot_stale().then(|| text(
-                    "Snapshot fixed · Reload to refresh"
-                )
-                .size(10)
-                .color(WARNING)),
-                Space::new().width(Length::Fill),
-                text("/ Search   V Viewed   Esc Cancel   Cmd/Ctrl+Enter Save")
-                    .size(10)
-                    .color(MUTED),
-            ]
-            .align_y(Alignment::Center)
-            .spacing(8),
-        )
-        .height(STATUS_BAR_HEIGHT)
-        .width(Length::Fill)
-        .padding([2, 8])
-        .style(panel_style)
-        .into()
     }
 }
 

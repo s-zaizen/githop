@@ -72,7 +72,7 @@ fn repository_path_display_is_collision_safe_for_invalid_bytes() {
 }
 
 #[test]
-fn file_status_and_non_text_content_expose_semantic_descriptions() {
+fn non_text_content_exposes_semantic_descriptions() {
     assert!(DiffContent::Text.is_text());
     assert_eq!(DiffContent::Text.non_text_description(), None);
 
