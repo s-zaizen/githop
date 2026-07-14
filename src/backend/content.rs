@@ -16,7 +16,7 @@ use super::{
 use crate::model::{DiffContent, DiffFile, FileId, FileStatus, RepoPath};
 
 #[derive(Clone, Debug)]
-struct HeadEntry {
+struct TreeEntry {
     id: gix::ObjectId,
     mode: u32,
 }
@@ -44,13 +44,55 @@ struct Side<T> {
 }
 
 #[derive(Clone, Debug)]
+enum PlannedEntry {
+    Tree(TreeEntry),
+    Worktree(WorktreeEntry),
+}
+
+impl PlannedEntry {
+    fn mode(&self) -> u32 {
+        match self {
+            Self::Tree(entry) => entry.mode,
+            Self::Worktree(entry) => entry.mode,
+        }
+    }
+
+    fn unsupported_reason(&self) -> Option<&str> {
+        match self {
+            Self::Worktree(WorktreeEntry {
+                kind: WorktreeKind::Unsupported { reason },
+                ..
+            }) => Some(reason),
+            Self::Tree(_) | Self::Worktree(_) => None,
+        }
+    }
+
+    fn is_worktree_directory(&self) -> bool {
+        matches!(
+            self,
+            Self::Worktree(WorktreeEntry {
+                kind: WorktreeKind::Directory,
+                ..
+            })
+        )
+    }
+
+    fn tree_oid(&self) -> Option<gix::ObjectId> {
+        match self {
+            Self::Tree(entry) => Some(entry.id),
+            Self::Worktree(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct PlannedPair {
-    old: Option<Side<HeadEntry>>,
-    new: Option<Side<WorktreeEntry>>,
+    old: Option<Side<PlannedEntry>>,
+    new: Option<Side<PlannedEntry>>,
     unsupported: Option<String>,
 }
 
-pub(super) fn plan_pair(
+pub(super) fn plan_tree_to_worktree(
     repo: &gix::Repository,
     base_tree: &gix::Tree<'_>,
     root: &Path,
@@ -59,24 +101,74 @@ pub(super) fn plan_pair(
     unsupported: Option<String>,
     block_worktree: bool,
 ) -> Result<Option<PlannedPair>, RepositoryLoadError> {
-    let old = lookup_head_entry(base_tree, path)?.map(|entry| Side {
+    let old = lookup_tree_entry(base_tree, path)?.map(|entry| Side {
         path: path.to_vec(),
-        entry,
+        entry: PlannedEntry::Tree(entry),
     });
     let new = if block_worktree {
         None
     } else {
         inspect_worktree(repo, root, path, mode_hint)?.map(|entry| Side {
             path: path.to_vec(),
-            entry,
+            entry: PlannedEntry::Worktree(entry),
         })
     };
 
-    Ok((old.is_some() || new.is_some()).then_some(PlannedPair {
+    Ok(planned_pair(old, new, unsupported))
+}
+
+pub(super) fn plan_worktree_to_tree(
+    repo: &gix::Repository,
+    target_tree: &gix::Tree<'_>,
+    root: &Path,
+    path: &[u8],
+    mode_hint: Option<u32>,
+    unsupported: Option<String>,
+    block_worktree: bool,
+) -> Result<Option<PlannedPair>, RepositoryLoadError> {
+    let old = if block_worktree {
+        None
+    } else {
+        inspect_worktree(repo, root, path, mode_hint)?.map(|entry| Side {
+            path: path.to_vec(),
+            entry: PlannedEntry::Worktree(entry),
+        })
+    };
+    let new = lookup_tree_entry(target_tree, path)?.map(|entry| Side {
+        path: path.to_vec(),
+        entry: PlannedEntry::Tree(entry),
+    });
+
+    Ok(planned_pair(old, new, unsupported))
+}
+
+pub(super) fn plan_tree_to_tree(
+    old_tree: &gix::Tree<'_>,
+    new_tree: &gix::Tree<'_>,
+    path: &[u8],
+) -> Result<Option<PlannedPair>, RepositoryLoadError> {
+    let old = lookup_tree_entry(old_tree, path)?.map(|entry| Side {
+        path: path.to_vec(),
+        entry: PlannedEntry::Tree(entry),
+    });
+    let new = lookup_tree_entry(new_tree, path)?.map(|entry| Side {
+        path: path.to_vec(),
+        entry: PlannedEntry::Tree(entry),
+    });
+
+    Ok(planned_pair(old, new, None))
+}
+
+fn planned_pair(
+    old: Option<Side<PlannedEntry>>,
+    new: Option<Side<PlannedEntry>>,
+    unsupported: Option<String>,
+) -> Option<PlannedPair> {
+    (old.is_some() || new.is_some()).then_some(PlannedPair {
         old,
         new,
         unsupported,
-    }))
+    })
 }
 
 pub(super) fn capture_worktree_stamp(
@@ -174,7 +266,7 @@ fn metadata_stamp(metadata: &fs::Metadata) -> Vec<u64> {
 pub(super) struct Materializer<'repo> {
     repo: &'repo gix::Repository,
     root: &'repo Path,
-    filter: gix::filter::Pipeline<'repo>,
+    filter: Option<gix::filter::Pipeline<'repo>>,
     filter_index: gix::index::State,
     budget: Budget,
     ids: diff::Ids,
@@ -184,14 +276,21 @@ impl<'repo> Materializer<'repo> {
     pub(super) fn new(
         repo: &'repo gix::Repository,
         root: &'repo Path,
+        uses_worktree: bool,
     ) -> Result<Self, RepositoryLoadError> {
-        let (filter, _) = repo.filter_pipeline(None).map_err(|error| {
-            git_error(
-                GitStage::Filter,
-                "could not configure safe worktree normalization",
-                error,
-            )
-        })?;
+        let filter = uses_worktree
+            .then(|| {
+                repo.filter_pipeline(None)
+                    .map(|(filter, _)| filter)
+                    .map_err(|error| {
+                        git_error(
+                            GitStage::Filter,
+                            "could not configure safe worktree normalization",
+                            error,
+                        )
+                    })
+            })
+            .transpose()?;
         // `convert_to_git` consults this index only for an auto-CRLF binary check. An empty
         // state prevents that callback from loading an arbitrarily large staged blob; the
         // bounded worktree bytes still drive the built-in text detection.
@@ -231,8 +330,8 @@ impl<'repo> Materializer<'repo> {
             .map(|side| side.path.as_slice())
             .or_else(|| pair.old.as_ref().map(|side| side.path.as_slice()))
             .unwrap_or_default();
-        let old_mode = pair.old.as_ref().map(|side| side.entry.mode);
-        let new_mode = pair.new.as_ref().map(|side| side.entry.mode);
+        let old_mode = pair.old.as_ref().map(|side| side.entry.mode());
+        let new_mode = pair.new.as_ref().map(|side| side.entry.mode());
 
         let mut file = DiffFile {
             id: FileId(usize::MAX),
@@ -252,11 +351,18 @@ impl<'repo> Materializer<'repo> {
             file.content = DiffContent::Unsupported { reason };
             return Ok(Some(file));
         }
-        if let Some(WorktreeKind::Unsupported { reason }) =
-            pair.new.as_ref().map(|side| &side.entry.kind)
+        if let Some(reason) = pair
+            .old
+            .as_ref()
+            .and_then(|side| side.entry.unsupported_reason())
+            .or_else(|| {
+                pair.new
+                    .as_ref()
+                    .and_then(|side| side.entry.unsupported_reason())
+            })
         {
             file.content = DiffContent::Unsupported {
-                reason: reason.clone(),
+                reason: reason.to_owned(),
             };
             return Ok(Some(file));
         }
@@ -275,29 +381,35 @@ impl<'repo> Materializer<'repo> {
                     .old
                     .as_ref()
                     .filter(|_| old_is_submodule)
-                    .map(|side| side.entry.id.to_string()),
-                // Nested repositories are intentionally not opened, so an index hint
-                // must not be presented as the final checked-out submodule commit.
-                new_oid: None,
+                    .and_then(|side| side.entry.tree_oid())
+                    .map(|id| id.to_string()),
+                new_oid: pair
+                    .new
+                    .as_ref()
+                    .filter(|_| new_is_submodule)
+                    .and_then(|side| side.entry.tree_oid())
+                    .map(|id| id.to_string()),
             };
             return Ok(Some(file));
         }
 
         let old_is_symlink = is_symlink(old_mode);
-        let new_is_symlink = matches!(
-            pair.new.as_ref().map(|side| &side.entry.kind),
-            Some(WorktreeKind::Symlink { .. })
-        );
+        let new_is_symlink = is_symlink(new_mode);
         if (old_is_symlink || new_is_symlink)
             && (pair.old.is_some() && !old_is_symlink || pair.new.is_some() && !new_is_symlink)
         {
             file.content = unsupported_type_change("symbolic link");
             return Ok(Some(file));
         }
-        if matches!(
-            pair.new.as_ref().map(|side| &side.entry.kind),
-            Some(WorktreeKind::Directory)
-        ) {
+        if pair
+            .old
+            .as_ref()
+            .is_some_and(|side| side.entry.is_worktree_directory())
+            || pair
+                .new
+                .as_ref()
+                .is_some_and(|side| side.entry.is_worktree_directory())
+        {
             file.content = DiffContent::Unsupported {
                 reason: "Untracked directories cannot be represented as a single diff file"
                     .to_owned(),
@@ -313,8 +425,8 @@ impl<'repo> Materializer<'repo> {
             return Ok(Some(file));
         }
 
-        let old_size = old_content_size(self.repo, pair.old.as_ref())?;
-        let new_size = pair.new.as_ref().and_then(|side| side.entry.size);
+        let old_size = entry_content_size(self.repo, pair.old.as_ref())?;
+        let new_size = entry_content_size(self.repo, pair.new.as_ref())?;
         if let Some(limit) = self.budget.reserve(old_size, new_size) {
             file.content = DiffContent::TooLarge {
                 old_bytes: old_size,
@@ -326,14 +438,15 @@ impl<'repo> Materializer<'repo> {
 
         if old_is_symlink || new_is_symlink {
             let old_target = if old_is_symlink {
-                read_old_blob(self.repo, pair.old.as_ref())?
+                read_symlink_target(self.repo, pair.old.as_ref())?
             } else {
                 None
             };
-            let new_target = pair.new.as_ref().and_then(|side| match &side.entry.kind {
-                WorktreeKind::Symlink { target } => Some(target.clone()),
-                _ => None,
-            });
+            let new_target = if new_is_symlink {
+                read_symlink_target(self.repo, pair.new.as_ref())?
+            } else {
+                None
+            };
             if status == FileStatus::Modified && old_target == new_target && old_mode == new_mode {
                 return Ok(None);
             }
@@ -344,17 +457,52 @@ impl<'repo> Materializer<'repo> {
             return Ok(Some(file));
         }
 
-        let (new, actual_new_size) = match read_new_file(
+        let (old, actual_old_size) = match read_entry_file(
+            self.repo,
             self.root,
-            &mut self.filter,
+            self.filter.as_mut(),
+            &self.filter_index,
+            pair.old.as_ref(),
+        )? {
+            EntryFileRead::Absent => (Vec::new(), None),
+            EntryFileRead::Bytes { data, source_bytes } => {
+                if let Some(limit) = self.budget.adjust_size(old_size, source_bytes) {
+                    file.content = DiffContent::TooLarge {
+                        old_bytes: Some(source_bytes),
+                        new_bytes: new_size,
+                        limit,
+                    };
+                    return Ok(Some(file));
+                }
+                (data, Some(source_bytes))
+            }
+            EntryFileRead::TooLarge {
+                observed_bytes,
+                processed_bytes,
+            } => {
+                if processed_bytes > 0 {
+                    let _ = self.budget.adjust_size(old_size, processed_bytes);
+                }
+                file.content = DiffContent::TooLarge {
+                    old_bytes: Some(observed_bytes),
+                    new_bytes: new_size,
+                    limit: MAX_FILE_BYTES,
+                };
+                return Ok(Some(file));
+            }
+        };
+        let (new, actual_new_size) = match read_entry_file(
+            self.repo,
+            self.root,
+            self.filter.as_mut(),
             &self.filter_index,
             pair.new.as_ref(),
         )? {
-            NewFileRead::Absent => (Vec::new(), None),
-            NewFileRead::Bytes { data, source_bytes } => {
-                if let Some(limit) = self.budget.adjust_new_size(new_size, source_bytes) {
+            EntryFileRead::Absent => (Vec::new(), None),
+            EntryFileRead::Bytes { data, source_bytes } => {
+                if let Some(limit) = self.budget.adjust_size(new_size, source_bytes) {
                     file.content = DiffContent::TooLarge {
-                        old_bytes: old_size,
+                        old_bytes: actual_old_size,
                         new_bytes: Some(source_bytes),
                         limit,
                     };
@@ -362,28 +510,27 @@ impl<'repo> Materializer<'repo> {
                 }
                 (data, Some(source_bytes))
             }
-            NewFileRead::TooLarge {
+            EntryFileRead::TooLarge {
                 observed_bytes,
                 processed_bytes,
             } => {
                 if processed_bytes > 0 {
-                    let _ = self.budget.adjust_new_size(new_size, processed_bytes);
+                    let _ = self.budget.adjust_size(new_size, processed_bytes);
                 }
                 file.content = DiffContent::TooLarge {
-                    old_bytes: old_size,
+                    old_bytes: actual_old_size,
                     new_bytes: Some(observed_bytes),
                     limit: MAX_FILE_BYTES,
                 };
                 return Ok(Some(file));
             }
         };
-        let old = read_old_blob(self.repo, pair.old.as_ref())?.unwrap_or_default();
         if status == FileStatus::Modified && old == new && old_mode == new_mode {
             return Ok(None);
         }
         if looks_binary(&old) || looks_binary(&new) {
             file.content = DiffContent::Binary {
-                old_bytes: old_size,
+                old_bytes: actual_old_size,
                 new_bytes: actual_new_size,
                 old_digest: pair.old.as_ref().map(|_| diff::content_digest(&old)),
                 new_digest: pair.new.as_ref().map(|_| diff::content_digest(&new)),
@@ -434,16 +581,16 @@ fn unsupported_type_change(special_type: &str) -> DiffContent {
     }
 }
 
-fn lookup_head_entry(
+fn lookup_tree_entry(
     tree: &gix::Tree<'_>,
     path: &[u8],
-) -> Result<Option<HeadEntry>, RepositoryLoadError> {
+) -> Result<Option<TreeEntry>, RepositoryLoadError> {
     let components = path
         .split(|byte| *byte == b'/')
         .map(gix::bstr::BString::from);
     tree.lookup_entry(components)
         .map(|entry| {
-            entry.map(|entry| HeadEntry {
+            entry.map(|entry| TreeEntry {
                 id: entry.object_id(),
                 mode: u32::from(entry.mode().value()),
             })
@@ -451,7 +598,7 @@ fn lookup_head_entry(
         .map_err(|error| {
             git_error(
                 GitStage::Object,
-                "could not inspect a path in the comparison base tree",
+                "could not inspect a path in a comparison tree",
                 error,
             )
         })
@@ -570,47 +717,59 @@ fn regular_file_mode(_metadata: &fs::Metadata, mode_hint: Option<u32>) -> u32 {
     }
 }
 
-fn old_content_size(
+fn entry_content_size(
     repo: &gix::Repository,
-    old: Option<&Side<HeadEntry>>,
+    side: Option<&Side<PlannedEntry>>,
 ) -> Result<Option<u64>, RepositoryLoadError> {
-    let Some(old) = old else {
+    let Some(side) = side else {
         return Ok(None);
     };
-    if is_submodule(Some(old.entry.mode)) {
+    if is_submodule(Some(side.entry.mode())) {
         return Ok(None);
     }
-    repo.find_header(old.entry.id)
-        .map(|header| Some(header.size()))
-        .map_err(|error| {
-            git_error(
-                GitStage::Object,
-                "could not inspect an object from the comparison base tree",
-                error,
-            )
-        })
-}
-
-fn read_old_blob(
-    repo: &gix::Repository,
-    old: Option<&Side<HeadEntry>>,
-) -> Result<Option<Vec<u8>>, RepositoryLoadError> {
-    old.map(|old| {
-        repo.find_blob(old.entry.id)
-            .map(|mut blob| blob.take_data())
+    match &side.entry {
+        PlannedEntry::Tree(entry) => repo
+            .find_header(entry.id)
+            .map(|header| Some(header.size()))
             .map_err(|error| {
                 git_error(
                     GitStage::Object,
-                    "could not read a blob from the comparison base tree",
+                    "could not inspect an object from a comparison tree",
                     error,
                 )
-            })
-    })
-    .transpose()
+            }),
+        PlannedEntry::Worktree(entry) => Ok(entry.size),
+    }
+}
+
+fn read_symlink_target(
+    repo: &gix::Repository,
+    side: Option<&Side<PlannedEntry>>,
+) -> Result<Option<Vec<u8>>, RepositoryLoadError> {
+    let Some(side) = side else {
+        return Ok(None);
+    };
+    match &side.entry {
+        PlannedEntry::Tree(entry) => repo
+            .find_blob(entry.id)
+            .map(|mut blob| Some(blob.take_data()))
+            .map_err(|error| {
+                git_error(
+                    GitStage::Object,
+                    "could not read a symbolic-link target from a comparison tree",
+                    error,
+                )
+            }),
+        PlannedEntry::Worktree(WorktreeEntry {
+            kind: WorktreeKind::Symlink { target },
+            ..
+        }) => Ok(Some(target.clone())),
+        PlannedEntry::Worktree(_) => Ok(None),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum NewFileRead {
+enum EntryFileRead {
     Absent,
     Bytes {
         data: Vec<u8>,
@@ -622,22 +781,58 @@ enum NewFileRead {
     },
 }
 
-fn read_new_file(
+fn read_entry_file(
+    repo: &gix::Repository,
+    root: &Path,
+    filter: Option<&mut gix::filter::Pipeline<'_>>,
+    filter_index: &gix::index::State,
+    side: Option<&Side<PlannedEntry>>,
+) -> Result<EntryFileRead, RepositoryLoadError> {
+    let Some(side) = side else {
+        return Ok(EntryFileRead::Absent);
+    };
+    match &side.entry {
+        PlannedEntry::Tree(entry) if is_blob(entry.mode) => repo
+            .find_blob(entry.id)
+            .map(|mut blob| {
+                let data = blob.take_data();
+                EntryFileRead::Bytes {
+                    source_bytes: data.len() as u64,
+                    data,
+                }
+            })
+            .map_err(|error| {
+                git_error(
+                    GitStage::Object,
+                    "could not read a blob from a comparison tree",
+                    error,
+                )
+            }),
+        PlannedEntry::Tree(_) => Ok(EntryFileRead::Absent),
+        PlannedEntry::Worktree(entry) => {
+            let filter = filter.ok_or_else(|| RepositoryLoadError::Git {
+                stage: GitStage::Filter,
+                message: "worktree normalization was not initialized".to_owned(),
+            })?;
+            read_worktree_file(root, filter, filter_index, &side.path, entry)
+        }
+    }
+}
+
+fn read_worktree_file(
     root: &Path,
     filter: &mut gix::filter::Pipeline<'_>,
     filter_index: &gix::index::State,
-    new: Option<&Side<WorktreeEntry>>,
-) -> Result<NewFileRead, RepositoryLoadError> {
+    relative: &[u8],
+    entry: &WorktreeEntry,
+) -> Result<EntryFileRead, RepositoryLoadError> {
     use std::io::Read as _;
 
-    let Some(new) = new else {
-        return Ok(NewFileRead::Absent);
+    let WorktreeKind::File = &entry.kind else {
+        return Ok(EntryFileRead::Absent);
     };
-    let WorktreeKind::File = new.entry.kind else {
-        return Ok(NewFileRead::Absent);
-    };
-    let Some(path) = new.entry.absolute.as_ref() else {
-        return Ok(NewFileRead::Absent);
+    let Some(path) = entry.absolute.as_ref() else {
+        return Ok(EntryFileRead::Absent);
     };
     let file = fs::File::open(path).map_err(|error| file_error(path, error))?;
     let opened_metadata = file.metadata().map_err(|error| file_error(path, error))?;
@@ -658,7 +853,7 @@ fn read_new_file(
     }
     let observed_size = opened_metadata.len();
     if observed_size > MAX_FILE_BYTES {
-        return Ok(NewFileRead::TooLarge {
+        return Ok(EntryFileRead::TooLarge {
             observed_bytes: observed_size,
             processed_bytes: 0,
         });
@@ -673,13 +868,13 @@ fn read_new_file(
             .map(|metadata| metadata.len())
             .unwrap_or(raw.len() as u64)
             .max(raw.len() as u64);
-        return Ok(NewFileRead::TooLarge {
+        return Ok(EntryFileRead::TooLarge {
             observed_bytes: current_size,
             processed_bytes: raw.len() as u64,
         });
     }
     let source_bytes = raw.len() as u64;
-    let relative_path = gix::path::from_bstr(new.path.as_bstr());
+    let relative_path = gix::path::from_bstr(relative.as_bstr());
     let converted = filter
         .convert_to_git(
             std::io::Cursor::new(raw),
@@ -703,12 +898,12 @@ fn read_new_file(
             .map(|metadata| metadata.len())
             .unwrap_or(bytes.len() as u64)
             .max(bytes.len() as u64);
-        return Ok(NewFileRead::TooLarge {
+        return Ok(EntryFileRead::TooLarge {
             observed_bytes: current_size,
             processed_bytes: source_bytes,
         });
     }
-    Ok(NewFileRead::Bytes {
+    Ok(EntryFileRead::Bytes {
         data: bytes,
         source_bytes,
     })
@@ -779,7 +974,7 @@ impl Budget {
         None
     }
 
-    fn adjust_new_size(&mut self, reserved: Option<u64>, actual: u64) -> Option<u64> {
+    fn adjust_size(&mut self, reserved: Option<u64>, actual: u64) -> Option<u64> {
         let reserved = reserved.unwrap_or(0);
         if actual <= reserved {
             self.bytes -= reserved - actual;

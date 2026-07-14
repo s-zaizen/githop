@@ -476,6 +476,7 @@ fn stale_load_result_cannot_replace_the_current_workspace() {
             result: Ok(LoadedRepository {
                 root: PathBuf::from("stale"),
                 snapshot,
+                comparison: crate::backend::ComparisonCatalog::default(),
             }),
         },
     );
@@ -547,6 +548,7 @@ fn successful_load_atomically_resets_review_and_canvas_generation() {
             result: Ok(LoadedRepository {
                 root: loaded_root.clone(),
                 snapshot,
+                comparison: crate::backend::ComparisonCatalog::default(),
             }),
         },
     );
@@ -588,6 +590,7 @@ fn successful_clean_repository_has_no_selected_file() {
             result: Ok(LoadedRepository {
                 root: PathBuf::from("canonical-clean"),
                 snapshot,
+                comparison: crate::backend::ComparisonCatalog::default(),
             }),
         },
     );
@@ -640,6 +643,7 @@ fn preview_only_repository_closes_comments_but_can_be_marked_viewed() {
             result: Ok(LoadedRepository {
                 root: PathBuf::from("canonical-binary"),
                 snapshot,
+                comparison: crate::backend::ComparisonCatalog::default(),
             }),
         },
     );
@@ -677,6 +681,7 @@ fn an_empty_text_change_has_no_commentable_rows() {
             result: Ok(LoadedRepository {
                 root: PathBuf::from("canonical-empty"),
                 snapshot,
+                comparison: crate::backend::ComparisonCatalog::default(),
             }),
         },
     );
@@ -712,6 +717,7 @@ fn late_canvas_event_from_the_previous_workspace_is_ignored() {
             result: Ok(LoadedRepository {
                 root: PathBuf::from("canonical"),
                 snapshot,
+                comparison: crate::backend::ComparisonCatalog::default(),
             }),
         },
     );

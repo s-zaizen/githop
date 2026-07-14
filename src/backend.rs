@@ -6,7 +6,8 @@ mod diff;
 mod tests;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    cell::{Cell, RefCell},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fmt, fs, io,
     path::{Path, PathBuf},
     sync::{
@@ -18,6 +19,11 @@ use std::{
 use gix::bstr::ByteSlice;
 
 use self::comparison::Comparison;
+#[cfg(test)]
+pub(crate) use self::comparison::{
+    ComparisonBranch, ComparisonBranchOption, ComparisonPoint, ComparisonPointOption,
+};
+pub(crate) use self::comparison::{ComparisonCatalog, ComparisonSelection};
 use crate::model::{DiffSnapshot, FileId};
 
 const MAX_CHANGED_PATHS: usize = 20_000;
@@ -26,6 +32,9 @@ const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ROWS_PER_FILE: usize = 100_000;
 const MAX_TOTAL_ROWS: usize = 250_000;
+const MAX_TREE_OBJECT_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_TOTAL_TREE_OBJECT_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_SCANNED_TREE_OBJECTS: usize = 20_000;
 type RawPath = Vec<u8>;
 
 const TERMINAL_PARENT_REASON: &str =
@@ -41,6 +50,8 @@ struct StatusSanitization {
 pub(crate) struct LoadedRepository {
     pub(crate) root: PathBuf,
     pub(crate) snapshot: DiffSnapshot,
+    #[allow(dead_code)]
+    pub(crate) comparison: ComparisonCatalog,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -139,7 +150,15 @@ pub(crate) async fn load_repository(
     path: PathBuf,
     cancellation: RepositoryLoadCancellation,
 ) -> Result<LoadedRepository, RepositoryLoadError> {
-    tokio::task::spawn_blocking(move || load_repository_blocking(path, &cancellation))
+    load_repository_with_selection(path, ComparisonSelection::default(), cancellation).await
+}
+
+pub(crate) async fn load_repository_with_selection(
+    path: PathBuf,
+    selection: ComparisonSelection,
+    cancellation: RepositoryLoadCancellation,
+) -> Result<LoadedRepository, RepositoryLoadError> {
+    tokio::task::spawn_blocking(move || load_repository_blocking(path, &selection, &cancellation))
         .await
         .map_err(|error| RepositoryLoadError::WorkerStopped {
             message: error.to_string(),
@@ -148,6 +167,7 @@ pub(crate) async fn load_repository(
 
 fn load_repository_blocking(
     path: PathBuf,
+    selection: &ComparisonSelection,
     cancellation: &RepositoryLoadCancellation,
 ) -> Result<LoadedRepository, RepositoryLoadError> {
     check_cancelled(cancellation)?;
@@ -158,37 +178,91 @@ fn load_repository_blocking(
     let root = fs::canonicalize(workdir).map_err(|error| file_error(workdir, error))?;
     check_cancelled(cancellation)?;
 
-    let comparison = Comparison::resolve(&repo, cancellation)?;
-    let base_id = comparison.base_tree_id();
-    let base_tree = repo
-        .find_tree(base_id)
-        .map_err(|error| git_error(GitStage::Revision, "could not load comparison tree", error))?;
+    let comparison = Comparison::resolve(&repo, selection, cancellation)?;
+    let a_tree = comparison
+        .a_tree_id()
+        .map(|id| load_comparison_tree(&repo, id, "From comparison tree"))
+        .transpose()?;
+    let b_tree = comparison
+        .b_tree_id()
+        .map(|id| load_comparison_tree(&repo, id, "To comparison tree"))
+        .transpose()?;
+    let uses_worktree = comparison.a_is_worktree() || comparison.b_is_worktree();
 
-    let index = open_index_fresh(&repo)?;
-    let initial_index = index_fingerprint(&index);
-    let mut status_index = index.clone();
-    let sanitization = sanitize_index_for_status(&repo, &root, &mut status_index)?;
-    let mut plan = collect_status(&repo, base_id, status_index, cancellation)?;
-    plan.apply_sanitization(sanitization)?;
-    let sanitization = sanitize_plan_paths(&repo, &root, &plan.paths)?;
-    plan.apply_sanitization(sanitization)?;
-    let initial_worktree =
-        content::capture_worktree_stamp(&repo, &root, &plan.paths, &plan.blocked_paths)?;
+    let (plan, index, initial_index, initial_worktree) = if uses_worktree {
+        let fixed_tree_id = comparison
+            .a_tree_id()
+            .or_else(|| comparison.b_tree_id())
+            .ok_or_else(|| RepositoryLoadError::Git {
+                stage: GitStage::Revision,
+                message: "a Working Tree comparison requires one fixed tree endpoint".to_owned(),
+            })?;
+        let fixed_tree = a_tree
+            .as_ref()
+            .or(b_tree.as_ref())
+            .expect("validated Working Tree comparison has one fixed tree");
+        validate_tree_objects(&repo, fixed_tree, cancellation)?;
+        let index = open_index_fresh(&repo)?;
+        let initial_index = index_fingerprint(&index);
+        let mut status_index = index.clone();
+        let sanitization = sanitize_index_for_status(&repo, &root, &mut status_index)?;
+        let mut plan = collect_status(&repo, fixed_tree_id, status_index, cancellation)?;
+        plan.apply_sanitization(sanitization)?;
+        let sanitization = sanitize_plan_paths(&repo, &root, &plan.paths)?;
+        plan.apply_sanitization(sanitization)?;
+        let initial_worktree =
+            content::capture_worktree_stamp(&repo, &root, &plan.paths, &plan.blocked_paths)?;
+        (
+            plan,
+            Some(index),
+            Some(initial_index),
+            Some(initial_worktree),
+        )
+    } else {
+        let plan = collect_tree_changes(
+            &repo,
+            a_tree.as_ref().expect("non-worktree A has a tree"),
+            b_tree.as_ref().expect("non-worktree B has a tree"),
+            cancellation,
+        )?;
+        (plan, None, None, None)
+    };
+
     let mut pairs = Vec::with_capacity(plan.paths.len());
     for path in &plan.paths {
         check_cancelled(cancellation)?;
         let mode_hint = index
-            .entry_by_path(path.as_bstr())
+            .as_ref()
+            .and_then(|index| index.entry_by_path(path.as_bstr()))
             .map(|entry| entry.mode.bits());
-        if let Some(pair) = content::plan_pair(
-            &repo,
-            &base_tree,
-            &root,
-            path,
-            mode_hint,
-            plan.unsupported.get(path).cloned(),
-            plan.blocked_paths.contains(path),
-        )? {
+        let pair = if comparison.a_is_worktree() {
+            content::plan_worktree_to_tree(
+                &repo,
+                b_tree.as_ref().expect("non-worktree B has a tree"),
+                &root,
+                path,
+                mode_hint,
+                plan.unsupported.get(path).cloned(),
+                plan.blocked_paths.contains(path),
+            )?
+        } else if comparison.b_is_worktree() {
+            content::plan_tree_to_worktree(
+                &repo,
+                a_tree.as_ref().expect("non-worktree A has a tree"),
+                &root,
+                path,
+                mode_hint,
+                plan.unsupported.get(path).cloned(),
+                plan.blocked_paths.contains(path),
+            )?
+        } else {
+            content::plan_tree_to_tree(
+                a_tree.as_ref().expect("non-worktree A has a tree"),
+                b_tree.as_ref().expect("non-worktree B has a tree"),
+                path,
+            )?
+        };
+        if let Some(pair) = pair {
             pairs.push(pair);
         }
     }
@@ -198,7 +272,7 @@ fn load_repository_blocking(
         });
     }
 
-    let mut materializer = content::Materializer::new(&repo, &root)?;
+    let mut materializer = content::Materializer::new(&repo, &root, uses_worktree)?;
     let mut files = Vec::with_capacity(pairs.len());
     for pair in pairs {
         check_cancelled(cancellation)?;
@@ -225,32 +299,47 @@ fn load_repository_blocking(
     if current_root != root {
         return Err(RepositoryLoadError::ConcurrentModification);
     }
-    let current_comparison = Comparison::resolve(&current_repo, cancellation)?;
+    let current_comparison = Comparison::resolve(&current_repo, selection, cancellation)?;
     if current_comparison != comparison {
         return Err(RepositoryLoadError::ConcurrentModification);
     }
-    let current_index = open_index_fresh(&current_repo)?;
-    let current_index_fingerprint = index_fingerprint(&current_index);
-    let mut current_status_index = current_index.clone();
-    let sanitization = sanitize_index_for_status(&current_repo, &root, &mut current_status_index)?;
-    let mut current_plan =
-        collect_status(&current_repo, base_id, current_status_index, cancellation)?;
-    current_plan.apply_sanitization(sanitization)?;
-    let sanitization = sanitize_plan_paths(&current_repo, &root, &current_plan.paths)?;
-    current_plan.apply_sanitization(sanitization)?;
-    let current_worktree = content::capture_worktree_stamp(
-        &current_repo,
-        &root,
-        &current_plan.paths,
-        &current_plan.blocked_paths,
-    )?;
-    if current_index_fingerprint != initial_index
-        || current_plan != plan
-        || current_worktree != initial_worktree
-    {
-        return Err(RepositoryLoadError::ConcurrentModification);
+    if uses_worktree {
+        let fixed_tree_id = current_comparison
+            .a_tree_id()
+            .or_else(|| current_comparison.b_tree_id())
+            .expect("validated comparison has one fixed tree");
+        let current_fixed_tree =
+            load_comparison_tree(&current_repo, fixed_tree_id, "current comparison tree")?;
+        validate_tree_objects(&current_repo, &current_fixed_tree, cancellation)?;
+        let current_index = open_index_fresh(&current_repo)?;
+        let current_index_fingerprint = index_fingerprint(&current_index);
+        let mut current_status_index = current_index.clone();
+        let sanitization =
+            sanitize_index_for_status(&current_repo, &root, &mut current_status_index)?;
+        let mut current_plan = collect_status(
+            &current_repo,
+            fixed_tree_id,
+            current_status_index,
+            cancellation,
+        )?;
+        current_plan.apply_sanitization(sanitization)?;
+        let sanitization = sanitize_plan_paths(&current_repo, &root, &current_plan.paths)?;
+        current_plan.apply_sanitization(sanitization)?;
+        let current_worktree = content::capture_worktree_stamp(
+            &current_repo,
+            &root,
+            &current_plan.paths,
+            &current_plan.blocked_paths,
+        )?;
+        if Some(current_index_fingerprint) != initial_index
+            || current_plan != plan
+            || Some(current_worktree) != initial_worktree
+        {
+            return Err(RepositoryLoadError::ConcurrentModification);
+        }
     }
 
+    let comparison_catalog = comparison.catalog(&current_repo, cancellation)?;
     let repository = repository_label(&root);
     let root_bytes = os_path_bytes(&root);
     let comparison_identity = comparison.identity();
@@ -258,10 +347,11 @@ fn load_repository_blocking(
 
     Ok(LoadedRepository {
         root,
+        comparison: comparison_catalog,
         snapshot: DiffSnapshot {
             repository,
-            base: comparison.base_label().to_owned(),
-            head: comparison.head_label().to_owned(),
+            base: comparison.a_label().to_owned(),
+            head: comparison.b_label().to_owned(),
             snapshot_id,
             files,
         },
@@ -563,6 +653,339 @@ fn collect_status(
         }
     }
     Ok(plan)
+}
+
+fn load_comparison_tree<'repo>(
+    repo: &'repo gix::Repository,
+    id: gix::ObjectId,
+    context: &str,
+) -> Result<gix::Tree<'repo>, RepositoryLoadError> {
+    let header = repo.find_header(id).map_err(|error| {
+        git_error(
+            GitStage::Object,
+            &format!("could not inspect the {context}"),
+            error,
+        )
+    })?;
+    if header.kind() != gix::objs::Kind::Tree {
+        return Err(tree_limit_error(format!(
+            "the {context} does not identify a tree"
+        )));
+    }
+    if header.size() > MAX_TREE_OBJECT_BYTES {
+        return Err(tree_limit_error(format!(
+            "the {context} exceeds the {MAX_TREE_OBJECT_BYTES}-byte tree-object limit"
+        )));
+    }
+    repo.find_tree(id).map_err(|error| {
+        git_error(
+            GitStage::Object,
+            &format!("could not load the {context}"),
+            error,
+        )
+    })
+}
+
+fn validate_tree_objects(
+    repo: &gix::Repository,
+    tree: &gix::Tree<'_>,
+    cancellation: &RepositoryLoadCancellation,
+) -> Result<(), RepositoryLoadError> {
+    let empty = repo.empty_tree();
+    let objects = BoundedTreeObjects::new(repo, &empty, tree);
+    let mut visitor = TreeValidationVisitor::new(cancellation);
+    let result = gix::diff::tree(
+        gix::objs::TreeRefIter::from_bytes(&empty.data, empty.id.kind()),
+        gix::objs::TreeRefIter::from_bytes(&tree.data, tree.id.kind()),
+        gix::diff::tree::State::default(),
+        &objects,
+        &mut visitor,
+    );
+    if let Some(error) = visitor.failure {
+        return Err(error);
+    }
+    if let Some(error) = objects.failure.borrow_mut().take() {
+        return Err(error);
+    }
+    result.map_err(|error| {
+        git_error(
+            GitStage::Object,
+            "could not validate the selected tree traversal",
+            error,
+        )
+    })
+}
+
+fn collect_tree_changes(
+    repo: &gix::Repository,
+    old_tree: &gix::Tree<'_>,
+    new_tree: &gix::Tree<'_>,
+    cancellation: &RepositoryLoadCancellation,
+) -> Result<StatusPlan, RepositoryLoadError> {
+    let mut collector = TreeChangeCollector::new(cancellation);
+    let objects = BoundedTreeObjects::new(repo, old_tree, new_tree);
+    let result = gix::diff::tree(
+        gix::objs::TreeRefIter::from_bytes(&old_tree.data, old_tree.id.kind()),
+        gix::objs::TreeRefIter::from_bytes(&new_tree.data, new_tree.id.kind()),
+        gix::diff::tree::State::default(),
+        &objects,
+        &mut collector,
+    );
+    if let Some(error) = collector.failure {
+        return Err(error);
+    }
+    if let Some(error) = objects.failure.borrow_mut().take() {
+        return Err(error);
+    }
+    result.map_err(|error| {
+        git_error(
+            GitStage::Status,
+            "could not compare the selected trees",
+            error,
+        )
+    })?;
+    Ok(collector.plan)
+}
+
+struct BoundedTreeObjects<'repo> {
+    repo: &'repo gix::Repository,
+    seen: RefCell<BTreeSet<gix::ObjectId>>,
+    bytes: Cell<u64>,
+    lookups: Cell<usize>,
+    failure: RefCell<Option<RepositoryLoadError>>,
+}
+
+impl<'repo> BoundedTreeObjects<'repo> {
+    fn new(
+        repo: &'repo gix::Repository,
+        old_tree: &gix::Tree<'_>,
+        new_tree: &gix::Tree<'_>,
+    ) -> Self {
+        let mut seen = BTreeSet::new();
+        let mut bytes = 0_u64;
+        for tree in [old_tree, new_tree] {
+            if seen.insert(tree.id) {
+                bytes = bytes.saturating_add(tree.data.len() as u64);
+            }
+        }
+        Self {
+            repo,
+            seen: RefCell::new(seen),
+            bytes: Cell::new(bytes),
+            lookups: Cell::new(0),
+            failure: RefCell::new(None),
+        }
+    }
+
+    fn reject<'a>(&self, message: impl Into<String>) -> Option<gix::objs::Data<'a>> {
+        let mut failure = self.failure.borrow_mut();
+        if failure.is_none() {
+            *failure = Some(tree_limit_error(message));
+        }
+        None
+    }
+}
+
+impl gix::objs::Find for BoundedTreeObjects<'_> {
+    fn try_find<'a>(
+        &self,
+        id: &gix::hash::oid,
+        buffer: &'a mut Vec<u8>,
+    ) -> Result<Option<gix::objs::Data<'a>>, gix::objs::find::Error> {
+        if self.failure.borrow().is_some() {
+            return Ok(None);
+        }
+        let lookups = self.lookups.get().saturating_add(1);
+        self.lookups.set(lookups);
+        if lookups > MAX_SCANNED_TREE_OBJECTS {
+            return Ok(self.reject(format!(
+                "tree traversal exceeds the {MAX_SCANNED_TREE_OBJECTS}-object lookup limit"
+            )));
+        }
+        if self.seen.borrow_mut().insert(id.to_owned()) {
+            let Some(header) = gix::objs::FindHeader::try_header(self.repo, id)? else {
+                return Ok(None);
+            };
+            if header.kind != gix::objs::Kind::Tree {
+                return Ok(self.reject("tree traversal encountered a non-tree object"));
+            }
+            if header.size > MAX_TREE_OBJECT_BYTES {
+                return Ok(self.reject(format!(
+                    "tree traversal encountered an object above the {MAX_TREE_OBJECT_BYTES}-byte limit"
+                )));
+            }
+            let bytes = self.bytes.get().saturating_add(header.size);
+            if bytes > MAX_TOTAL_TREE_OBJECT_BYTES {
+                return Ok(self.reject(format!(
+                    "tree traversal exceeds the {MAX_TOTAL_TREE_OBJECT_BYTES}-byte aggregate limit"
+                )));
+            }
+            self.bytes.set(bytes);
+        }
+        gix::objs::Find::try_find(self.repo, id, buffer)
+    }
+}
+
+fn tree_limit_error(message: impl Into<String>) -> RepositoryLoadError {
+    RepositoryLoadError::Git {
+        stage: GitStage::Object,
+        message: message.into(),
+    }
+}
+
+struct TreeValidationVisitor<'a> {
+    cancellation: &'a RepositoryLoadCancellation,
+    tree_entries: usize,
+    failure: Option<RepositoryLoadError>,
+}
+
+impl<'a> TreeValidationVisitor<'a> {
+    fn new(cancellation: &'a RepositoryLoadCancellation) -> Self {
+        Self {
+            cancellation,
+            tree_entries: 0,
+            failure: None,
+        }
+    }
+}
+
+impl gix::diff::tree::Visit for TreeValidationVisitor<'_> {
+    fn pop_front_tracked_path_and_set_current(&mut self) {}
+
+    fn push_back_tracked_path_component(&mut self, _: &gix::bstr::BStr) {}
+
+    fn push_path_component(&mut self, _: &gix::bstr::BStr) {}
+
+    fn pop_path_component(&mut self) {}
+
+    fn visit(&mut self, change: gix::diff::tree::visit::Change) -> gix::diff::tree::visit::Action {
+        use std::ops::ControlFlow;
+
+        if self.cancellation.is_cancelled() {
+            self.failure = Some(RepositoryLoadError::Cancelled);
+            return ControlFlow::Break(());
+        }
+        if tree_change(&change) {
+            self.tree_entries = self.tree_entries.saturating_add(1);
+            if self.tree_entries > MAX_SCANNED_TREE_OBJECTS {
+                self.failure = Some(tree_limit_error(format!(
+                    "tree traversal exceeds the {MAX_SCANNED_TREE_OBJECTS}-tree-entry limit"
+                )));
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    }
+}
+
+fn tree_change(change: &gix::diff::tree::visit::Change) -> bool {
+    use gix::diff::tree::visit::Change;
+
+    match change {
+        Change::Addition { entry_mode, .. } | Change::Deletion { entry_mode, .. } => {
+            entry_mode.is_tree()
+        }
+        Change::Modification {
+            previous_entry_mode,
+            entry_mode,
+            ..
+        } => previous_entry_mode.is_tree() || entry_mode.is_tree(),
+    }
+}
+
+struct TreeChangeCollector<'a> {
+    cancellation: &'a RepositoryLoadCancellation,
+    path_queue: VecDeque<RawPath>,
+    path: RawPath,
+    plan: StatusPlan,
+    tree_entries: usize,
+    failure: Option<RepositoryLoadError>,
+}
+
+impl<'a> TreeChangeCollector<'a> {
+    fn new(cancellation: &'a RepositoryLoadCancellation) -> Self {
+        Self {
+            cancellation,
+            path_queue: VecDeque::new(),
+            path: Vec::new(),
+            plan: StatusPlan::default(),
+            tree_entries: 0,
+            failure: None,
+        }
+    }
+
+    fn push_component(&mut self, component: &[u8]) {
+        if component.is_empty() {
+            return;
+        }
+        if !self.path.is_empty() {
+            self.path.push(b'/');
+        }
+        self.path.extend_from_slice(component);
+    }
+
+    fn pop_component(&mut self) {
+        if let Some(position) = self.path.iter().rposition(|byte| *byte == b'/') {
+            self.path.truncate(position);
+        } else {
+            self.path.clear();
+        }
+    }
+}
+
+impl gix::diff::tree::Visit for TreeChangeCollector<'_> {
+    fn pop_front_tracked_path_and_set_current(&mut self) {
+        if let Some(path) = self.path_queue.pop_front() {
+            self.path = path;
+        }
+    }
+
+    fn push_back_tracked_path_component(&mut self, component: &gix::bstr::BStr) {
+        self.push_component(component);
+        self.path_queue.push_back(self.path.clone());
+    }
+
+    fn push_path_component(&mut self, component: &gix::bstr::BStr) {
+        self.push_component(component);
+    }
+
+    fn pop_path_component(&mut self) {
+        self.pop_component();
+    }
+
+    fn visit(&mut self, change: gix::diff::tree::visit::Change) -> gix::diff::tree::visit::Action {
+        use gix::diff::tree::visit::Change;
+        use std::ops::ControlFlow;
+
+        if self.cancellation.is_cancelled() {
+            self.failure = Some(RepositoryLoadError::Cancelled);
+            return ControlFlow::Break(());
+        }
+        if tree_change(&change) {
+            self.tree_entries = self.tree_entries.saturating_add(1);
+            if self.tree_entries > MAX_SCANNED_TREE_OBJECTS {
+                self.failure = Some(tree_limit_error(format!(
+                    "tree comparison exceeds the {MAX_SCANNED_TREE_OBJECTS}-tree-entry limit"
+                )));
+                return ControlFlow::Break(());
+            }
+        }
+        let is_leaf_change = match change {
+            Change::Addition { entry_mode, .. } | Change::Deletion { entry_mode, .. } => {
+                entry_mode.is_no_tree()
+            }
+            Change::Modification {
+                previous_entry_mode,
+                entry_mode,
+                ..
+            } => previous_entry_mode.is_no_tree() || entry_mode.is_no_tree(),
+        };
+        if is_leaf_change && let Err(error) = self.plan.insert_path(self.path.clone()) {
+            self.failure = Some(error);
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    }
 }
 
 fn repository_label(root: &Path) -> String {

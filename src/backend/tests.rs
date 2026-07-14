@@ -4,7 +4,7 @@ use gix::bstr::ByteSlice;
 use tempfile::TempDir;
 
 use super::*;
-use crate::model::{DiffContent, FileStatus, LineKind};
+use crate::model::{DiffContent, FileStatus, LineKind, RepoPath};
 
 #[test]
 fn unified_rows_use_three_context_lines_and_globally_unique_ids() {
@@ -85,6 +85,13 @@ fn language_detection_uses_the_final_extension_without_requiring_utf8() {
 }
 
 #[test]
+fn comparison_branch_labels_escape_bidi_and_control_characters() {
+    let label = comparison::short_ref_label("refs/heads/review\u{202e}/topic\n".as_bytes());
+
+    assert_eq!(label, "review\\u{202E}/topic\\x0A");
+}
+
+#[test]
 fn an_unborn_repository_surfaces_untracked_text_and_binary_files() {
     let temp = initialized_repo();
     fs::write(temp.path().join("note.txt"), b"first\nsecond\n").expect("write text");
@@ -124,10 +131,16 @@ fn a_clean_repository_has_an_empty_snapshot() {
 }
 
 #[test]
-fn committed_feature_changes_are_compared_from_the_configured_upstream_merge_base() {
-    let (temp, base_commit, feature_commit) = feature_repo("refs/heads/main", false);
+fn selected_branch_points_compare_a_commit_to_the_tip_directly() {
+    let (temp, base_commit, feature_commit) = feature_repo();
+    let selection = ComparisonSelection::new(
+        local_branch("feature"),
+        commit_point(base_commit),
+        ComparisonPoint::BranchTip,
+    );
 
-    let loaded = load_blocking(temp.path().to_owned()).expect("load feature comparison");
+    let loaded = load_blocking_with_selection(temp.path().to_owned(), selection.clone())
+        .expect("compare a commit with the selected branch tip");
 
     assert_eq!(loaded.snapshot.files.len(), 1);
     let file = &loaded.snapshot.files[0];
@@ -140,154 +153,588 @@ fn committed_feature_changes_are_compared_from_the_configured_upstream_merge_bas
     );
     assert_eq!(
         loaded.snapshot.base,
-        format!("origin/main · merge-base {}", short_oid(base_commit))
+        format!("feature · {}", short_oid(base_commit))
     );
     assert_eq!(
         loaded.snapshot.head,
-        format!("feature @ {} + Working Tree", short_oid(feature_commit))
+        format!("feature · Tip @ {}", short_oid(feature_commit))
     );
 }
 
 #[test]
-fn a_same_name_upstream_defers_to_the_remote_default_branch() {
-    let (temp, base_commit, _) = feature_repo("refs/heads/feature", true);
+fn default_selection_compares_first_parent_to_tip_without_worktree_ui() {
+    let (temp, base_commit, tip_commit) = feature_repo();
 
-    let loaded = load_blocking(temp.path().to_owned()).expect("load feature comparison");
+    let loaded =
+        load_blocking_with_selection(temp.path().to_owned(), ComparisonSelection::default())
+            .expect("load the branch-history default");
 
-    assert_eq!(loaded.snapshot.files.len(), 1);
     assert_eq!(
-        loaded.snapshot.base,
-        format!("origin/HEAD · merge-base {}", short_oid(base_commit))
+        loaded.comparison.selection().a(),
+        Some(&commit_point(base_commit))
     );
-}
-
-#[test]
-fn a_conventional_same_name_upstream_stays_deferred_until_after_local_bases() {
-    let (temp, base_commit, feature_commit) = feature_repo("refs/heads/feature", false);
-    let git_dir = temp.path().join(".git");
-    fs::write(git_dir.join("HEAD"), b"ref: refs/heads/develop\n").expect("switch to develop");
-    fs::write(
-        git_dir.join("refs/heads/develop"),
-        format!("{feature_commit}\n"),
-    )
-    .expect("write local develop");
-    fs::write(git_dir.join("refs/heads/main"), format!("{base_commit}\n"))
-        .expect("write local main");
-    fs::remove_file(git_dir.join("refs/remotes/origin/main")).expect("remove remote main");
-    fs::write(
-        git_dir.join("refs/remotes/origin/develop"),
-        format!("{feature_commit}\n"),
-    )
-    .expect("write remote develop");
-    let config_path = git_dir.join("config");
-    let mut config = fs::read(&config_path).expect("read fixture config");
-    config.extend_from_slice(
-        b"[branch \"develop\"]\n\tremote = origin\n\tmerge = refs/heads/develop\n",
-    );
-    fs::write(config_path, config).expect("write develop config");
-
-    let loaded = load_blocking(temp.path().to_owned()).expect("load develop comparison");
-
-    assert_eq!(loaded.snapshot.files.len(), 1);
     assert_eq!(
-        loaded.snapshot.base,
-        format!("main · merge-base {}", short_oid(base_commit))
+        loaded.comparison.selection().b(),
+        Some(&ComparisonPoint::BranchTip)
     );
-}
-
-#[test]
-fn a_non_origin_remote_is_discovered_without_branch_upstream_configuration() {
-    let (temp, base_commit, _) = feature_repo_with_remote(None, "upstream", true);
-
-    let loaded = load_blocking(temp.path().to_owned()).expect("load feature comparison");
-
-    assert_eq!(loaded.snapshot.files.len(), 1);
+    assert!(
+        loaded
+            .comparison
+            .a_options()
+            .iter()
+            .chain(loaded.comparison.b_options())
+            .all(|option| option.point() != &ComparisonPoint::WorkingTree)
+    );
     assert_eq!(
-        loaded.snapshot.base,
-        format!("upstream/HEAD · merge-base {}", short_oid(base_commit))
+        loaded
+            .comparison
+            .selected_b()
+            .expect("selected tip")
+            .to_string(),
+        format!("Tip · {}", short_oid(tip_commit))
     );
-}
-
-#[test]
-fn multiple_non_origin_remotes_do_not_guess_an_arbitrary_default() {
-    let (temp, base_commit, feature_commit) = feature_repo_with_remote(None, "upstream", true);
-    let git_dir = temp.path().join(".git");
-    fs::write(git_dir.join("refs/heads/main"), format!("{base_commit}\n"))
-        .expect("write local main");
-    let alice_refs = git_dir.join("refs/remotes/alice");
-    fs::create_dir_all(&alice_refs).expect("create alice refs");
-    fs::write(alice_refs.join("main"), format!("{feature_commit}\n")).expect("write alice main");
-    fs::write(alice_refs.join("HEAD"), b"ref: refs/remotes/alice/main\n")
-        .expect("write alice HEAD");
-    let config_path = git_dir.join("config");
-    let mut config = fs::read(&config_path).expect("read fixture config");
-    config.extend_from_slice(
-        b"[remote \"alice\"]\n\turl = https://example.invalid/alice\n\tfetch = +refs/heads/*:refs/remotes/alice/*\n",
-    );
-    fs::write(config_path, config).expect("write alice config");
-
-    let loaded = load_blocking(temp.path().to_owned()).expect("load unambiguous local base");
-
     assert_eq!(loaded.snapshot.files.len(), 1);
-    assert_eq!(
-        loaded.snapshot.base,
-        format!("main · merge-base {}", short_oid(base_commit))
-    );
 }
 
 #[test]
-fn a_malformed_fetch_refspec_is_reported_instead_of_changing_the_base_policy() {
-    let (temp, _, _) = feature_repo("refs/heads/main", false);
-    append_repository_config(
-        &temp,
-        b"[remote \"origin\"]\n\tfetch = ^refs/heads/*:refs/remotes/origin/*\n",
-    );
-
-    let error = load_blocking(temp.path().to_owned()).expect_err("reject malformed refspec");
-
-    assert!(matches!(
-        error,
-        RepositoryLoadError::Git {
-            stage: GitStage::Revision,
-            ref message,
-        } if message.contains("configured fetch refspec is invalid")
-    ));
-}
-
-#[test]
-fn an_ambiguous_fetch_mapping_is_rejected_instead_of_picking_the_first_base() {
-    let (temp, _, _) = feature_repo("refs/heads/main", false);
-    append_repository_config(
-        &temp,
-        b"[remote \"origin\"]\n\tfetch = +refs/heads/*:refs/remotes/alternate/*\n",
-    );
-
-    let error = load_blocking(temp.path().to_owned()).expect_err("reject ambiguous mapping");
-
-    assert!(matches!(
-        error,
-        RepositoryLoadError::Git {
-            stage: GitStage::Revision,
-            ref message,
-        } if message.contains("maps to multiple tracking references")
-    ));
-}
-
-#[test]
-fn branch_commits_and_local_edits_are_composed_into_one_final_comparison() {
-    let (temp, _, _) = feature_repo("refs/heads/main", false);
+fn checked_out_branch_tip_to_worktree_composes_local_edits() {
+    let (temp, _, _) = feature_repo();
     fs::write(temp.path().join("tracked.txt"), b"feature\nlocal\n").expect("write local edit");
+    let selection = ComparisonSelection::new(
+        local_branch("feature"),
+        ComparisonPoint::BranchTip,
+        ComparisonPoint::WorkingTree,
+    );
 
-    let loaded = load_blocking(temp.path().to_owned()).expect("load composed comparison");
+    let loaded = load_blocking_with_selection(temp.path().to_owned(), selection)
+        .expect("load composed comparison");
     let file = loaded.snapshot.files.first().expect("changed file");
 
-    assert_eq!(file.additions, 2);
-    assert_eq!(file.deletions, 1);
+    assert_eq!(file.additions, 1);
+    assert_eq!(file.deletions, 0);
     assert!(
         file.rows
             .iter()
             .any(|row| row.kind == LineKind::Added && row.text == "local")
     );
+}
+
+#[test]
+fn direct_commit_points_hide_intermediate_commit_states() {
+    let (temp, a, d) = linear_history_repo();
+    let selection =
+        ComparisonSelection::new(local_branch("history"), commit_point(a), commit_point(d));
+
+    let loaded = load_blocking_with_selection(temp.path().to_owned(), selection.clone())
+        .expect("compare cumulative commit result");
+
+    assert_eq!(loaded.snapshot.files.len(), 1);
+    let file = &loaded.snapshot.files[0];
+    assert_eq!(file.display_path(), "story.txt");
+    assert!(
+        file.rows
+            .iter()
+            .any(|row| row.kind == LineKind::Deleted && row.text == "A")
+    );
+    assert!(
+        file.rows
+            .iter()
+            .any(|row| row.kind == LineKind::Added && row.text == "D")
+    );
+    assert!(
+        loaded
+            .snapshot
+            .files
+            .iter()
+            .all(|file| file.display_path() != "transient.txt")
+    );
+    assert_eq!(
+        loaded
+            .comparison
+            .selected_a()
+            .map(ComparisonPointOption::point),
+        selection.a()
+    );
+    assert_eq!(
+        loaded
+            .comparison
+            .selected_b()
+            .map(ComparisonPointOption::point),
+        selection.b()
+    );
+    assert!(loaded.comparison.a_options().iter().any(|option| {
+        matches!(option.point(), ComparisonPoint::Commit(_)) && option.detail().contains("commit B")
+    }));
+    assert!(
+        loaded
+            .comparison
+            .a_options()
+            .iter()
+            .all(|option| unicode_width::UnicodeWidthStr::width(option.to_string().as_str()) <= 18)
+    );
+}
+
+#[test]
+fn commit_to_commit_comparison_does_not_mix_index_or_worktree_state() {
+    let (temp, a, d) = linear_history_repo();
+    fs::write(temp.path().join(".git/index"), b"not an index").expect("corrupt unused index");
+    fs::write(temp.path().join("story.txt"), b"unrelated worktree state\n")
+        .expect("modify unused worktree");
+    let selection =
+        ComparisonSelection::new(local_branch("history"), commit_point(a), commit_point(d));
+
+    let loaded = load_blocking_with_selection(temp.path().to_owned(), selection)
+        .expect("tree comparison ignores index and worktree");
+
+    assert_eq!(loaded.snapshot.files.len(), 1);
+    assert!(
+        loaded.snapshot.files[0]
+            .rows
+            .iter()
+            .any(|row| row.kind == LineKind::Added && row.text == "D")
+    );
+    assert!(
+        loaded.snapshot.files[0]
+            .rows
+            .iter()
+            .all(|row| row.text != "unrelated worktree state")
+    );
+}
+
+#[test]
+fn commit_to_commit_comparison_preserves_nested_paths() {
+    let temp = committed_repo(&[("src/a.txt", b"before\n")]);
+    let repo = gix::open(temp.path()).expect("open nested fixture");
+    let a = repo.head_id().expect("commit A").detach();
+    let a_tree = repo.head_tree_id_or_empty().expect("tree A").detach();
+    let b_tree = edited_tree(
+        &repo,
+        a_tree,
+        &[("src/a.txt", b"after\n"), ("src/nested/b.txt", b"added\n")],
+    );
+    let signature = gix::actor::SignatureRef {
+        name: b"Githop Test".as_bstr(),
+        email: b"githop@example.invalid".as_bstr(),
+        time: "2 +0000",
+    };
+    let b = repo
+        .commit_as(
+            signature,
+            signature,
+            "refs/heads/nested",
+            "nested paths",
+            b_tree,
+            [a],
+        )
+        .expect("commit nested tree")
+        .detach();
+    drop(repo);
+
+    let loaded = load_blocking_with_selection(
+        temp.path().to_owned(),
+        ComparisonSelection::new(local_branch("nested"), commit_point(a), commit_point(b)),
+    )
+    .expect("compare nested trees");
+
+    assert_eq!(
+        loaded
+            .snapshot
+            .files
+            .iter()
+            .map(|file| file.display_path())
+            .collect::<Vec<_>>(),
+        ["src/a.txt", "src/nested/b.txt"]
+    );
+}
+
+#[test]
+fn a_second_merge_parent_cannot_be_selected_for_first_parent_review() {
+    let (temp, _, second_parent, _) = merge_repo();
+    let selection = ComparisonSelection::new(
+        local_branch("review"),
+        commit_point(second_parent),
+        ComparisonPoint::BranchTip,
+    );
+
+    let error = load_blocking_with_selection(temp.path().to_owned(), selection)
+        .expect_err("second parent is outside the selected branch chain");
+
+    assert!(matches!(
+        error,
+        RepositoryLoadError::Git {
+            stage: GitStage::Revision,
+            ref message,
+        } if message.contains("first-parent history")
+    ));
+}
+
+#[test]
+fn a_non_checked_out_branch_cannot_select_the_working_tree() {
+    let (temp, _, _) = feature_repo();
+    let selection = ComparisonSelection::new(
+        local_branch("main"),
+        ComparisonPoint::BranchTip,
+        ComparisonPoint::WorkingTree,
+    );
+
+    let error = load_blocking_with_selection(temp.path().to_owned(), selection)
+        .expect_err("another branch cannot claim the checked-out worktree");
+
+    assert!(matches!(
+        error,
+        RepositoryLoadError::Git {
+            stage: GitStage::Revision,
+            ref message,
+        } if message.contains("only for the checked-out branch")
+    ));
+}
+
+#[test]
+fn detached_head_is_a_local_comparison_context_with_worktree_access() {
+    let temp = committed_repo(&[("tracked.txt", b"before\n")]);
+    let repo = gix::open(temp.path()).expect("open repository");
+    let head = repo.head_id().expect("HEAD commit").detach();
+    drop(repo);
+    fs::write(temp.path().join(".git/HEAD"), format!("{head}\n")).expect("detach HEAD");
+    fs::write(temp.path().join("tracked.txt"), b"after\n").expect("edit worktree");
+
+    let loaded = load_blocking(temp.path().to_owned()).expect("load detached comparison");
+
+    assert!(matches!(
+        loaded.comparison.selection().branch(),
+        ComparisonBranch::DetachedHead(id) if id == &head.to_string()
+    ));
+    assert!(loaded.comparison.selected_b().is_none());
+    assert!(
+        loaded
+            .comparison
+            .b_options()
+            .iter()
+            .all(|option| option.point() != &ComparisonPoint::WorkingTree)
+    );
+    assert_eq!(loaded.snapshot.files.len(), 1);
+
+    let branch_loaded = load_blocking_with_selection(
+        temp.path().to_owned(),
+        ComparisonSelection::for_branch(local_branch("main")),
+    )
+    .expect("select local branch while HEAD remains detached");
+    assert!(branch_loaded.comparison.branch_options().iter().any(|option| {
+        matches!(option.branch(), ComparisonBranch::DetachedHead(id) if id == &head.to_string())
+    }));
+}
+
+#[test]
+fn commit_summary_labels_escape_bidi_formatting_controls() {
+    let temp = committed_repo(&[("tracked.txt", b"same\n")]);
+    let repo = gix::open(temp.path()).expect("open repository");
+    let parent = repo.head_id().expect("HEAD commit").detach();
+    let tree = repo.head_tree_id_or_empty().expect("HEAD tree").detach();
+    let signature = gix::actor::SignatureRef {
+        name: b"Githop Test".as_bstr(),
+        email: b"githop@example.invalid".as_bstr(),
+        time: "2 +0000",
+    };
+    let bidi_commit = repo
+        .commit_as(
+            signature,
+            signature,
+            "HEAD",
+            "spoof \u{202e}txt",
+            tree,
+            [parent],
+        )
+        .expect("commit spoofing summary")
+        .detach();
+    let long_summary = format!("{} SHOULD_NOT_APPEAR", "a".repeat(71));
+    repo.commit_as(
+        signature,
+        signature,
+        "HEAD",
+        &long_summary,
+        tree,
+        [bidi_commit],
+    )
+    .expect("commit long summary");
+    drop(repo);
+
+    let loaded = load_blocking(temp.path().to_owned()).expect("load summary labels");
+    let labels = loaded
+        .comparison
+        .a_options()
+        .iter()
+        .map(ComparisonPointOption::detail)
+        .collect::<Vec<_>>();
+
+    assert!(labels.iter().any(|label| label.contains("\\u{202E}")));
+    assert!(labels.iter().all(|label| !label.contains('\u{202e}')));
+    assert!(
+        labels
+            .iter()
+            .all(|label| !label.contains("SHOULD_NOT_APPEAR"))
+    );
+}
+
+#[test]
+fn comparison_catalog_is_bounded_local_and_keeps_the_selection() {
+    let (temp, first_parent, _, _) = merge_repo();
+    let refs = temp.path().join(".git/refs/heads");
+    for index in 0..80 {
+        fs::write(
+            refs.join(format!("candidate-{index:03}")),
+            format!("{first_parent}\n"),
+        )
+        .expect("write candidate ref");
+    }
+    let selected_ref = b"refs/heads/selected-outside-cap";
+    fs::write(
+        refs.join("selected-outside-cap"),
+        format!("{first_parent}\n"),
+    )
+    .expect("write selected ref");
+    let requested = ComparisonSelection::for_branch(ComparisonBranch::LocalBranch(
+        RepoPath::from_git_bytes(selected_ref),
+    ));
+
+    let loaded = load_blocking_with_selection(temp.path().to_owned(), requested)
+        .expect("load selected target");
+    let target_options = loaded.comparison.branch_options().len();
+
+    assert_eq!(
+        loaded
+            .comparison
+            .selected_branch()
+            .map(ComparisonBranchOption::branch),
+        Some(&ComparisonBranch::LocalBranch(RepoPath::from_git_bytes(
+            selected_ref
+        )))
+    );
+    // Sixty-four discovered refs plus selected and checked-out contexts outside that cap.
+    assert!(target_options <= 66);
+    assert!(
+        !loaded
+            .comparison
+            .b_options()
+            .iter()
+            .any(|option| { option.point() == &ComparisonPoint::WorkingTree })
+    );
+    assert!(
+        loaded
+            .comparison
+            .selected_branch()
+            .expect("selected option")
+            .detail()
+            .starts_with("selected-outside-cap")
+    );
+    assert!(
+        unicode_width::UnicodeWidthStr::width(
+            loaded
+                .comparison
+                .selected_branch()
+                .expect("selected option")
+                .to_string()
+                .as_str(),
+        ) <= 15
+    );
+    assert!(loaded.snapshot.snapshot_id.starts_with("diff:"));
+}
+
+#[test]
+fn catalog_omits_remote_refs_and_merge_parent_pseudo_options() {
+    let (temp, first_parent, second_parent, _) = merge_repo();
+    let remote_refs = temp.path().join(".git/refs/remotes/origin");
+    fs::create_dir_all(&remote_refs).expect("create remote refs");
+    fs::write(remote_refs.join("remote-only"), format!("{first_parent}\n"))
+        .expect("write remote-only ref");
+
+    let loaded = load_blocking(temp.path().to_owned()).expect("load merge comparison");
+    let branches = loaded.comparison.branch_options();
+
+    assert!(branches.iter().any(|option| {
+        matches!(
+            option.branch(),
+            ComparisonBranch::LocalBranch(path) if path.as_bytes() == b"refs/heads/topic"
+        )
+    }));
+    assert!(!branches.iter().any(|option| {
+        matches!(
+            option.branch(),
+            ComparisonBranch::LocalBranch(path)
+                if path.as_bytes().starts_with(b"refs/remotes/")
+        )
+    }));
+    let mut points = loaded
+        .comparison
+        .a_options()
+        .iter()
+        .chain(loaded.comparison.b_options());
+    assert!(
+        !points.clone().any(|option| {
+            option.point() == &ComparisonPoint::Commit(second_parent.to_string())
+        })
+    );
+    assert!(!points.any(|option| option.detail().contains("parent")));
+}
+
+#[test]
+fn missing_local_branch_fails_without_falling_back() {
+    let (temp, _, _, _) = merge_repo();
+    let selection = ComparisonSelection::for_branch(ComparisonBranch::LocalBranch(RepoPath::from(
+        "refs/heads/missing",
+    )));
+
+    let error = load_blocking_with_selection(temp.path().to_owned(), selection)
+        .expect_err("missing target must fail");
+
+    assert!(matches!(
+        error,
+        RepositoryLoadError::Git {
+            stage: GitStage::Revision,
+            ref message,
+        } if message.contains("selected local branch no longer exists")
+    ));
+}
+
+#[test]
+fn oversized_selected_commit_metadata_is_rejected_before_resolution() {
+    let temp = committed_repo(&[("tracked.txt", b"same\n")]);
+    let repo = gix::open(temp.path()).expect("open repository");
+    let parent = repo.head_id().expect("HEAD").detach();
+    let tree = repo.head_tree_id_or_empty().expect("HEAD tree").detach();
+    let signature = gix::actor::SignatureRef {
+        name: b"Githop Test".as_bstr(),
+        email: b"githop@example.invalid".as_bstr(),
+        time: "2 +0000",
+    };
+    let message = "x".repeat(1024 * 1024 + 128);
+    repo.commit_as(
+        signature,
+        signature,
+        "refs/heads/huge",
+        &message,
+        tree,
+        [parent],
+    )
+    .expect("write oversized commit");
+    drop(repo);
+    let selection = ComparisonSelection::for_branch(local_branch("huge"));
+
+    let error = load_blocking_with_selection(temp.path().to_owned(), selection)
+        .expect_err("oversized commit metadata must fail");
+
+    assert!(matches!(
+        error,
+        RepositoryLoadError::Git {
+            stage: GitStage::Revision,
+            ref message,
+        } if message.contains("exceeds the 1048576-byte metadata limit")
+    ));
+}
+
+#[test]
+fn explicit_remote_tracking_target_is_rejected() {
+    let (temp, _, _, _) = merge_repo();
+    let selection = ComparisonSelection::for_branch(ComparisonBranch::LocalBranch(RepoPath::from(
+        "refs/remotes/origin/main",
+    )));
+
+    let error = load_blocking_with_selection(temp.path().to_owned(), selection)
+        .expect_err("remote tracking refs are not selectable");
+
+    assert!(matches!(
+        error,
+        RepositoryLoadError::Git {
+            stage: GitStage::Revision,
+            ref message,
+        } if message.contains("not a bounded local branch reference")
+    ));
+}
+
+#[test]
+fn a_commit_whose_tree_id_is_not_a_tree_is_rejected_before_loading() {
+    let temp = committed_repo(&[("tracked.txt", b"same\n")]);
+    let repo = gix::open(temp.path()).expect("open repository");
+    let parent = repo.head_id().expect("HEAD commit").detach();
+    let not_a_tree = repo.write_blob(b"not a tree").expect("write blob").detach();
+    let signature = gix::actor::SignatureRef {
+        name: b"Githop Test".as_bstr(),
+        email: b"githop@example.invalid".as_bstr(),
+        time: "2 +0000",
+    };
+    repo.commit_as(
+        signature,
+        signature,
+        "refs/heads/malformed-tree",
+        "malformed tree fixture",
+        not_a_tree,
+        [parent],
+    )
+    .expect("write commit with a non-tree object ID");
+    drop(repo);
+
+    let error = load_blocking_with_selection(
+        temp.path().to_owned(),
+        ComparisonSelection::for_branch(local_branch("malformed-tree")),
+    )
+    .expect_err("non-tree root object must fail before loading as a tree");
+
+    assert!(matches!(
+        error,
+        RepositoryLoadError::Git {
+            stage: GitStage::Object,
+            ref message,
+        } if message.contains("does not identify a tree")
+    ));
+}
+
+#[test]
+fn worktree_comparison_preflights_descendant_tree_objects() {
+    let temp = committed_repo(&[("tracked.txt", b"same\n")]);
+    let repo = gix::open(temp.path()).expect("open repository");
+    let parent = repo.head_id().expect("HEAD commit").detach();
+    let not_a_tree = repo
+        .write_blob(b"not a nested tree")
+        .expect("write blob")
+        .detach();
+    let empty = repo.empty_tree();
+    let mut editor = empty.edit().expect("edit root tree");
+    editor
+        .upsert("nested", gix::object::tree::EntryKind::Tree, not_a_tree)
+        .expect("insert malformed nested tree entry");
+    let root_tree = editor.write().expect("write root tree").detach();
+    let signature = gix::actor::SignatureRef {
+        name: b"Githop Test".as_bstr(),
+        email: b"githop@example.invalid".as_bstr(),
+        time: "2 +0000",
+    };
+    repo.commit_as(
+        signature,
+        signature,
+        "refs/heads/malformed-nested-tree",
+        "malformed nested tree fixture",
+        root_tree,
+        [parent],
+    )
+    .expect("write malformed nested tree commit");
+    drop(editor);
+    drop(empty);
+    drop(repo);
+    fs::write(
+        temp.path().join(".git/HEAD"),
+        b"ref: refs/heads/malformed-nested-tree\n",
+    )
+    .expect("switch fixture HEAD");
+
+    let error = load_blocking(temp.path().to_owned())
+        .expect_err("descendant tree must be bounded before status traversal");
+
+    assert!(matches!(
+        error,
+        RepositoryLoadError::Git {
+            stage: GitStage::Object,
+            ref message,
+        } if message.contains("non-tree object")
+    ));
 }
 
 #[test]
@@ -338,6 +785,52 @@ fn head_to_worktree_composes_modified_deleted_and_untracked_paths() {
     assert_eq!(
         ids.len(),
         files.iter().map(|file| file.rows.len()).sum::<usize>()
+    );
+}
+
+#[test]
+fn working_tree_to_branch_tip_reverses_content_and_line_sides() {
+    let temp = committed_repo(&[("tracked.txt", b"before\nkeep\n")]);
+    fs::write(temp.path().join("tracked.txt"), b"after\nkeep\n").expect("modify worktree");
+    let selection = ComparisonSelection::new(
+        ComparisonBranch::CheckedOut,
+        ComparisonPoint::WorkingTree,
+        ComparisonPoint::BranchTip,
+    );
+
+    let loaded = load_blocking_with_selection(temp.path().to_owned(), selection)
+        .expect("compare worktree to branch tip");
+    let file = loaded.snapshot.files.first().expect("reversed change");
+
+    assert_eq!(file.status, FileStatus::Modified);
+    assert!(file.rows.iter().any(|row| {
+        row.kind == LineKind::Deleted && row.old_line == Some(1) && row.text == "after"
+    }));
+    assert!(file.rows.iter().any(|row| {
+        row.kind == LineKind::Added && row.new_line == Some(1) && row.text == "before"
+    }));
+}
+
+#[test]
+fn identical_fixed_points_produce_an_empty_snapshot() {
+    let temp = committed_repo(&[("tracked.txt", b"same\n")]);
+    let selection = ComparisonSelection::new(
+        ComparisonBranch::CheckedOut,
+        ComparisonPoint::BranchTip,
+        ComparisonPoint::BranchTip,
+    );
+
+    let loaded = load_blocking_with_selection(temp.path().to_owned(), selection)
+        .expect("identical fixed points are a valid empty comparison");
+
+    assert!(loaded.snapshot.files.is_empty());
+    assert_eq!(
+        loaded.comparison.selection().a(),
+        Some(&ComparisonPoint::BranchTip)
+    );
+    assert_eq!(
+        loaded.comparison.selection().b(),
+        Some(&ComparisonPoint::BranchTip)
     );
 }
 
@@ -604,13 +1097,22 @@ fn async_entry_point_uses_the_blocking_worker() {
         .expect("runtime");
 
     let loaded = runtime
-        .block_on(load_repository(
+        .block_on(load_repository_with_selection(
             temp.path().to_owned(),
+            ComparisonSelection::default(),
             RepositoryLoadCancellation::default(),
         ))
         .expect("load through worker");
 
-    assert_eq!(loaded.snapshot.files.len(), 1);
+    assert!(loaded.snapshot.files.is_empty());
+    assert_eq!(
+        loaded.comparison.selection().a(),
+        Some(&ComparisonPoint::BranchTip)
+    );
+    assert_eq!(
+        loaded.comparison.selection().b(),
+        Some(&ComparisonPoint::BranchTip)
+    );
 }
 
 #[test]
@@ -619,8 +1121,12 @@ fn a_cancelled_request_stops_before_repository_work() {
     let cancellation = RepositoryLoadCancellation::default();
     cancellation.cancel();
 
-    let error = load_repository_blocking(temp.path().to_owned(), &cancellation)
-        .expect_err("cancelled load");
+    let error = load_repository_blocking(
+        temp.path().to_owned(),
+        &ComparisonSelection::default(),
+        &cancellation,
+    )
+    .expect_err("cancelled load");
 
     assert_eq!(error, RepositoryLoadError::Cancelled);
 }
@@ -972,18 +1478,33 @@ fn initialized_repo() -> TempDir {
 }
 
 fn load_blocking(path: PathBuf) -> Result<LoadedRepository, RepositoryLoadError> {
-    load_repository_blocking(path, &RepositoryLoadCancellation::default())
+    load_blocking_with_selection(
+        path,
+        ComparisonSelection::new(
+            ComparisonBranch::CheckedOut,
+            ComparisonPoint::BranchTip,
+            ComparisonPoint::WorkingTree,
+        ),
+    )
+}
+
+fn load_blocking_with_selection(
+    path: PathBuf,
+    selection: ComparisonSelection,
+) -> Result<LoadedRepository, RepositoryLoadError> {
+    load_repository_blocking(path, &selection, &RepositoryLoadCancellation::default())
+}
+
+fn local_branch(name: &str) -> ComparisonBranch {
+    ComparisonBranch::LocalBranch(RepoPath::from(format!("refs/heads/{name}")))
+}
+
+fn commit_point(id: gix::ObjectId) -> ComparisonPoint {
+    ComparisonPoint::Commit(id.to_string())
 }
 
 fn short_oid(id: gix::ObjectId) -> String {
     id.to_string().chars().take(8).collect()
-}
-
-fn append_repository_config(repository: &TempDir, extra: &[u8]) {
-    let config_path = repository.path().join(".git/config");
-    let mut config = fs::read(&config_path).expect("read repository config");
-    config.extend_from_slice(extra);
-    fs::write(config_path, config).expect("append repository config");
 }
 
 fn committed_repo(entries: &[(&str, &[u8])]) -> TempDir {
@@ -1026,18 +1547,7 @@ fn committed_repo(entries: &[(&str, &[u8])]) -> TempDir {
     temp
 }
 
-fn feature_repo(
-    upstream_merge: &str,
-    remote_head: bool,
-) -> (TempDir, gix::ObjectId, gix::ObjectId) {
-    feature_repo_with_remote(Some(upstream_merge), "origin", remote_head)
-}
-
-fn feature_repo_with_remote(
-    upstream_merge: Option<&str>,
-    remote_name: &str,
-    remote_head: bool,
-) -> (TempDir, gix::ObjectId, gix::ObjectId) {
+fn feature_repo() -> (TempDir, gix::ObjectId, gix::ObjectId) {
     let temp = committed_repo(&[("tracked.txt", b"base\n")]);
     let repo = gix::open(temp.path()).expect("open base repository");
     let base_commit = repo.head_id().expect("base commit").detach();
@@ -1082,39 +1592,159 @@ fn feature_repo_with_remote(
 
     let git_dir = temp.path().join(".git");
     fs::write(git_dir.join("HEAD"), b"ref: refs/heads/feature\n").expect("switch fixture HEAD");
-    let remote_dir = git_dir.join("refs/remotes").join(remote_name);
-    fs::create_dir_all(&remote_dir).expect("create remote refs");
-    fs::write(remote_dir.join("main"), format!("{base_commit}\n")).expect("write remote main");
-    fs::write(remote_dir.join("feature"), format!("{feature_commit}\n"))
-        .expect("write remote feature");
-    if remote_head {
-        fs::write(
-            remote_dir.join("HEAD"),
-            format!("ref: refs/remotes/{remote_name}/main\n"),
-        )
-        .expect("write remote HEAD");
-    }
-    let config_path = git_dir.join("config");
-    let mut config = fs::read(&config_path).expect("read fixture config");
-    config.extend_from_slice(
-        format!(
-            "\n[remote \"{remote_name}\"]\n\turl = https://example.invalid/repository\n\tfetch = +refs/heads/*:refs/remotes/{remote_name}/*\n"
-        )
-        .as_bytes(),
-    );
-    if let Some(upstream_merge) = upstream_merge {
-        config.extend_from_slice(
-            format!("[branch \"feature\"]\n\tremote = {remote_name}\n\tmerge = {upstream_merge}\n")
-                .as_bytes(),
-        );
-    }
-    fs::write(config_path, config).expect("write fixture config");
 
     drop(index);
     drop(editor);
     drop(base_tree);
     drop(repo);
     (temp, base_commit, feature_commit)
+}
+
+fn linear_history_repo() -> (TempDir, gix::ObjectId, gix::ObjectId) {
+    let temp = committed_repo(&[("story.txt", b"A\n")]);
+    let repo = gix::open(temp.path()).expect("open history fixture");
+    let a = repo.head_id().expect("commit A").detach();
+    let a_tree = repo.head_tree_id_or_empty().expect("tree A").detach();
+    let b_tree = edited_tree(&repo, a_tree, &[("story.txt", b"B\n")]);
+    let c_tree = edited_tree(
+        &repo,
+        b_tree,
+        &[("story.txt", b"C\n"), ("transient.txt", b"temporary\n")],
+    );
+    let d_tree = edited_tree(&repo, a_tree, &[("story.txt", b"D\n")]);
+    let signature = gix::actor::SignatureRef {
+        name: b"Githop Test".as_bstr(),
+        email: b"githop@example.invalid".as_bstr(),
+        time: "2 +0000",
+    };
+    let b = repo
+        .commit_as(
+            signature,
+            signature,
+            "refs/heads/history",
+            "commit B",
+            b_tree,
+            [a],
+        )
+        .expect("commit B")
+        .detach();
+    let c = repo
+        .commit_as(
+            signature,
+            signature,
+            "refs/heads/history",
+            "commit C",
+            c_tree,
+            [b],
+        )
+        .expect("commit C")
+        .detach();
+    let d = repo
+        .commit_as(
+            signature,
+            signature,
+            "refs/heads/history",
+            "commit D",
+            d_tree,
+            [c],
+        )
+        .expect("commit D")
+        .detach();
+    drop(repo);
+    (temp, a, d)
+}
+
+fn merge_repo() -> (TempDir, gix::ObjectId, gix::ObjectId, gix::ObjectId) {
+    let temp = committed_repo(&[("base.txt", b"base\n")]);
+    let repo = gix::open(temp.path()).expect("open merge fixture");
+    let base_commit = repo.head_id().expect("base commit").detach();
+    let base_tree = repo.head_tree_id_or_empty().expect("base tree").detach();
+    let first_tree = edited_tree(&repo, base_tree, &[("mainline.txt", b"mainline\n")]);
+    let second_tree = edited_tree(&repo, base_tree, &[("topic.txt", b"topic\n")]);
+    let merge_tree = edited_tree(
+        &repo,
+        base_tree,
+        &[("mainline.txt", b"mainline\n"), ("topic.txt", b"topic\n")],
+    );
+    let signature = gix::actor::SignatureRef {
+        name: b"Githop Test".as_bstr(),
+        email: b"githop@example.invalid".as_bstr(),
+        time: "2 +0000",
+    };
+    let first_parent = repo
+        .commit_as(
+            signature,
+            signature,
+            "refs/heads/main",
+            "mainline fixture",
+            first_tree,
+            [base_commit],
+        )
+        .expect("commit first parent")
+        .detach();
+    let second_parent = repo
+        .commit_as(
+            signature,
+            signature,
+            "refs/heads/topic",
+            "topic fixture",
+            second_tree,
+            [base_commit],
+        )
+        .expect("commit second parent")
+        .detach();
+    let merge_commit = repo
+        .commit_as(
+            signature,
+            signature,
+            "refs/heads/review",
+            "merge fixture",
+            merge_tree,
+            [first_parent, second_parent],
+        )
+        .expect("commit merge")
+        .detach();
+
+    let mut index = repo
+        .index_from_tree(&merge_tree)
+        .expect("create merge index");
+    index
+        .write(gix::index::write::Options::default())
+        .expect("write merge index");
+    fs::write(temp.path().join("mainline.txt"), b"mainline\n").expect("write mainline file");
+    fs::write(temp.path().join("topic.txt"), b"topic\n").expect("write topic file");
+    let git_dir = temp.path().join(".git");
+    fs::write(git_dir.join("HEAD"), b"ref: refs/heads/review\n").expect("switch fixture HEAD");
+    fs::write(
+        git_dir.join("refs/heads/synced"),
+        format!("{merge_commit}\n"),
+    )
+    .expect("write HEAD alias");
+
+    drop(index);
+    drop(repo);
+    (temp, first_parent, second_parent, merge_commit)
+}
+
+fn edited_tree(
+    repo: &gix::Repository,
+    base_tree_id: gix::ObjectId,
+    entries: &[(&str, &[u8])],
+) -> gix::ObjectId {
+    let base = repo
+        .find_tree(base_tree_id)
+        .expect("load fixture base tree");
+    let mut editor = base.edit().expect("edit fixture tree");
+    for (path, contents) in entries {
+        let blob = repo
+            .write_blob(contents)
+            .expect("write fixture blob")
+            .detach();
+        editor
+            .upsert(*path, gix::object::tree::EntryKind::Blob, blob)
+            .expect("insert fixture entry");
+    }
+    editor.write().expect("write fixture tree").detach()
 }
 
 #[cfg(unix)]

@@ -238,7 +238,7 @@ pub(super) fn surface_digest(root: &[u8], comparison: &[u8], files: &[DiffFile])
         }
     }
 
-    format!("worktree:{}", digest.finish())
+    format!("diff:{}", digest.finish())
 }
 
 fn digest_content(digest: &mut SurfaceDigest, content: &DiffContent) {

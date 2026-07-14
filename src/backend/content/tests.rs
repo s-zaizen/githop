@@ -62,23 +62,23 @@ fn regular_to_gitlink_type_change_does_not_label_a_blob_as_a_submodule_oid() {
     let pair = PlannedPair {
         old: Some(Side {
             path: b"entry".to_vec(),
-            entry: HeadEntry {
+            entry: PlannedEntry::Tree(TreeEntry {
                 id: blob,
                 mode: 0o100644,
-            },
+            }),
         }),
         new: Some(Side {
             path: b"entry".to_vec(),
-            entry: WorktreeEntry {
+            entry: PlannedEntry::Worktree(WorktreeEntry {
                 absolute: Some(directory),
                 mode: 0o160000,
                 size: None,
                 kind: WorktreeKind::Directory,
-            },
+            }),
         }),
         unsupported: None,
     };
-    let mut materializer = Materializer::new(&repo, &root).expect("materializer");
+    let mut materializer = Materializer::new(&repo, &root, true).expect("materializer");
 
     let file = materializer
         .materialize(pair)
@@ -104,7 +104,7 @@ fn byte_budget_marks_individual_and_aggregate_overflow() {
     assert_eq!(budget.reserve(Some(1), Some(2)), Some(2));
     assert_eq!(budget.bytes, MAX_TOTAL_BYTES - 2);
 
-    assert_eq!(budget.adjust_new_size(Some(0), 3), Some(2));
+    assert_eq!(budget.adjust_size(Some(0), 3), Some(2));
     assert_eq!(budget.bytes, MAX_TOTAL_BYTES);
 }
 
@@ -114,14 +114,11 @@ fn worktree_reads_stop_at_the_per_file_limit() {
     let path = temp.path().join("large.txt");
     let file = fs::File::create(&path).expect("create sparse file");
     file.set_len(MAX_FILE_BYTES + 1).expect("size sparse file");
-    let side = Side {
-        path: b"large.txt".to_vec(),
-        entry: WorktreeEntry {
-            absolute: Some(path),
-            mode: 0o100644,
-            size: Some(1),
-            kind: WorktreeKind::File,
-        },
+    let entry = WorktreeEntry {
+        absolute: Some(path),
+        mode: 0o100644,
+        size: Some(1),
+        kind: WorktreeKind::File,
     };
 
     let root = fs::canonicalize(temp.path()).expect("canonical tempdir");
@@ -130,9 +127,10 @@ fn worktree_reads_stop_at_the_per_file_limit() {
             let repo = gix::open(temp.path()).expect("open temporary repository");
             let (mut filter, _) = repo.filter_pipeline(None).expect("filter pipeline");
             let index = gix::index::State::new(repo.object_hash());
-            read_new_file(&root, &mut filter, &index, Some(&side)).expect("bounded read")
+            read_worktree_file(&root, &mut filter, &index, b"large.txt", &entry)
+                .expect("bounded read")
         },
-        NewFileRead::TooLarge {
+        EntryFileRead::TooLarge {
             observed_bytes: MAX_FILE_BYTES + 1,
             processed_bytes: 0,
         }

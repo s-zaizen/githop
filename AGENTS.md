@@ -89,8 +89,12 @@ fixtures (test only) ─────────────┘
   planning, bounded content loading, normalization, diff rows, and snapshot
   identity. Convert all `gix` results to domain values before they reach UI,
   Markdown, or Canvas code.
-- `backend/comparison.rs` owns automatic target selection, upstream refspec
-  mapping, merge-base resolution, comparison labels, and comparison identity.
+- `backend/comparison.rs` owns the selected local branch, ordered From/To points
+  in that branch, exact commit resolution, internal Working Tree compatibility,
+  comparison labels, and comparison identity. Its `comparison/catalog.rs`
+  child owns bounded, deterministic local-branch discovery and first-parent
+  history discovery for the selected branch; unrelated broken refs or commits
+  must not prevent the review from loading.
 
 Avoid circular ownership. `DraftEditor` produces a typed `ReviewDraft` save
 intent that `ReviewSession` consumes and a typed `DraftDiscard` outcome that the
@@ -206,18 +210,28 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
 ## `gix` backend rules
 
 - The initial backend is read-only. Do not mutate refs, HEAD, index, or worktree.
-- The implemented PR-style comparison is
-  `merge-base(automatic target, HEAD)` to the final filesystem worktree,
-  composing committed branch changes with staged, unstaged, deleted, and
-  non-ignored untracked paths. If no local target and merge base can be
-  resolved, fall back explicitly to `HEAD` to final worktree.
-- Automatic target resolution must remain local and deterministic: prefer a
-  configured upstream whose branch differs from the current branch, then the
-  remote default branch, then conventional `main`/`master`/`develop` refs, and
-  only then a same-name upstream. Never fetch during repository loading.
-- Read `branch.remote`, `branch.merge`, and `remote.fetch` only to calculate a
-  tracking ref. Parse all bounded fetch refspecs, retain negative specs, reject
-  malformed or ambiguous mappings, and validate the mapped full ref name.
+- Comparison is ordered and direct within one selected local branch: From is
+  the old side and To is the new side. The branch tip and first-parent commits
+  use their exact trees. Never substitute a merge base or expose merge-parent
+  pseudo-points.
+- The default is the selected branch's first parent → tip. Root and unborn
+  branches use tip → tip. A comparison between two commits must show only the
+  net tree difference, not intermediate commit states. Reversing points must
+  reverse statuses, line sides, modes, symlink targets, and binary metadata.
+- Branch choices are bounded and local-only. Accept explicit branch refs only
+  below `refs/heads/`, reject remote-tracking refs, and never fetch. Point
+  choices must come only from the selected branch's bounded first-parent chain.
+  The UI catalog must never expose Working Tree.
+- Preserve guarded Working Tree resolution only as an internal compatibility
+  boundary. It may be exercised by backend tests but must not become a default
+  or selectable UI point. Equal fixed history points are a valid empty
+  comparison; reject Working Tree → Working Tree.
+- A tree-to-tree comparison must not read or mix index/Working Tree content.
+  A comparison containing Working Tree must preserve the bounded status,
+  normalization, path-safety, and freshness checks used by local review.
+- Inspect tree headers before loading tree objects. Preserve per-object,
+  aggregate-byte, and recursive-lookup bounds during direct tree comparison;
+  changed-path limits alone do not bound hostile directory trees.
 - Keep `gix` types inside the backend. Convert them to domain structs or
   backend-neutral errors before returning.
 - Open repositories and compute snapshots outside the UI thread using an iced
@@ -241,9 +255,11 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
   identity, and surface the affected type change or child path as preview-only.
 - Do not traverse nested submodule repositories in the initial backend. Never
   present an index gitlink as if it were a verified worktree commit.
-- Fix the selected target ref/tip, merge-base tree, HEAD commit/ref, and index
-  used for one status pass. Reject a snapshot if that comparison identity,
-  candidate paths, or candidate metadata changes during materialization.
+- Fix the selected branch ref/tip, both point descriptors and resolved
+  commits/trees, and any internally requested Working Tree index/status surface
+  for one load. Reject a snapshot if a selected identity, candidate path, or
+  candidate metadata changes during materialization; ignore unrelated
+  repository surfaces.
 - Use minimal `gix` feature flags and add features only for implemented
   behavior.
 - Backend tests use temporary repositories or committed fixtures. They must not

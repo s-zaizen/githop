@@ -59,6 +59,7 @@ struct GithopApp {
     toast: ToastState,
 }
 
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone)]
 enum Message {
     OpenRepository,
