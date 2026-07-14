@@ -48,9 +48,12 @@ fixtures (test only) ─────────────┘
   coordinates cross-object transitions and effects, and assembles only the
   top-level workspace, header, diff pane, and status bar.
 - `app/file_panel.rs` owns changed-file path/viewed filtering, deterministic raw
-  Git-path ordering, the visible-file projection, and the flat file-list view.
-  It may expose ordered `FileId` values to application orchestration but must
-  not mutate the review session.
+  Git-path ordering, the visible-file projection, and immediate-parent path
+  grouping. It may expose ordered `FileId` values to application orchestration
+  but must not mutate the review session.
+  `app/file_panel/outline.rs` projects sorted raw paths into full-path group
+  headers plus file rows; `app/file_panel/rows.rs` renders those rows without
+  owning interaction state.
   `app/review_panel.rs` owns review-pane visibility, tab selection, delete
   confirmation, and the comments/export subtree. Both borrow domain state while
   rendering; neither owns or mutates a `ReviewSession` or `DraftEditor`.
@@ -146,6 +149,8 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
   because their integers match. A dirty draft blocks replacement; saved comments
   and viewed state require explicit confirmation before a new session clears them.
 - File, hunk, and row ordering must be deterministic.
+- Changed files are grouped by their full immediate-parent path. Root files
+  remain top-level leaves; never invent a synthetic repository-root group.
 - Hunk-header rows are not selectable.
 - A `LineRange` stays within one file and one hunk. Reverse visual ranges are
   valid; normalize them in model helpers instead of duplicating normalization
@@ -188,6 +193,9 @@ own presentation choices, but never snapshot, draft, or review lifecycle data.
 - Tab expansion, CJK/Unicode display width, and horizontal-scroll metrics must
   use the same assumptions.
 - Rebuilding a snapshot must rebuild any cached row-index or layout metric.
+- Changed files are grouped by their full immediate-parent path. Do not render
+  one row per directory component or add chevrons, descendant counters, or
+  hidden-folder state; filtering rebuilds groups around matching files.
 - Visible interaction changes require focused regression tests for the affected
   press/move/release, cursor, reverse/mixed range, wheel, focus, or cancellation
   path.

@@ -60,13 +60,42 @@ pub(super) fn elided_label<'a, Message: 'a>(
     max_columns: usize,
     size: f32,
 ) -> Element<'a, Message> {
+    elided_label_with_tooltip(value, value, max_columns, size)
+}
+
+pub(super) fn elided_label_with_tooltip<'a, Message: 'a>(
+    label: &str,
+    tooltip_value: &'a str,
+    max_columns: usize,
+    size: f32,
+) -> Element<'a, Message> {
+    elided_label_with_tooltip_color(label, tooltip_value, max_columns, size, FOREGROUND)
+}
+
+pub(super) fn owned_label_with_tooltip<Message: 'static>(
+    label: &str,
+    tooltip_value: String,
+    max_columns: usize,
+    size: f32,
+    color: Color,
+) -> Element<'static, Message> {
+    elided_label_with_tooltip_color(label, tooltip_value, max_columns, size, color)
+}
+
+fn elided_label_with_tooltip_color<'a, Message: 'a>(
+    label: &str,
+    tooltip_value: impl text::IntoFragment<'a>,
+    max_columns: usize,
+    size: f32,
+    color: Color,
+) -> Element<'a, Message> {
     tooltip(
-        text(middle_elide(value, max_columns))
+        text(middle_elide(label, max_columns))
             .font(CODE_FONT)
             .size(size)
-            .color(FOREGROUND),
+            .color(color),
         container(
-            text(value)
+            text(tooltip_value)
                 .font(CODE_FONT)
                 .size(11)
                 .wrapping(text::Wrapping::WordOrGlyph)

@@ -10,7 +10,7 @@ AI.
 - Safe repository discovery when a repository root or one of its child folders is selected
 - Read-only `gix` PR-style comparison from an automatic merge base to the final worktree state
 - Staged, unstaged, deleted, and non-ignored untracked changes composed into one snapshot
-- Flat changed-file list with deterministic path order, search, and viewed-file filtering
+- Changed files grouped by immediate parent path, with deterministic ordering, search, and viewed-file filtering
 - Unified text diffs with full-width, multi-line drag selection and virtualized rendering
 - Saved line comments, edit/delete/jump actions, viewed-file progress, and deterministic AI Prompt export
 - Explicit preview-only states for binary, oversized, mode-only, symlink, submodule, and unsupported changes
@@ -33,11 +33,14 @@ on the code row to select a range. Selecting a new range replaces the current
 draft; saved comments remain intact. `Escape` and **Cancel** discard only the
 active draft. Use `Shift` + wheel for horizontal scrolling.
 
-Changed Files uses one compact, deterministic Git-path order. Added, deleted,
-and modified states remain visible as row badges without splitting the list into
-categories. **Hide viewed** removes completed files and reports how many files
-the active search and viewed filter hide. **Next unviewed** follows the currently
-visible path order.
+Changed Files groups each file under one full immediate-parent path. For
+example, `sample/ui/src/views/settings/profile/page.rs` appears under the single
+group `sample/ui/src/views/settings/profile`, not as one row per directory
+component. Root files remain ungrouped. Added, deleted, and modified states
+remain visible as row badges without splitting the list into categories.
+**Hide viewed** removes completed files and reports how many files the active
+search and viewed filter hide. **Next unviewed** follows the visible grouped
+path order.
 
 Reloading or opening another repository never silently carries line anchors
 into a new snapshot. A dirty draft blocks the operation, and saved comments or

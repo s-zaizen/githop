@@ -2,13 +2,19 @@ use iced::widget::{Space, button, column, container, row, rule, scrollable, text
 use iced::{Alignment, Element, Length};
 
 use super::Message;
-use super::components::{badge, comment_count_label, elided_label, empty_state};
+use super::components::{badge, comment_count_label, empty_state};
 use super::theme::{
-    COMMENT, DANGER, FOREGROUND, MUTED, SUCCESS, WARNING, file_button_style, input_style,
-    panel_style, status_color, subtle_button, toggle_button_style,
+    DANGER, FOREGROUND, MUTED, SUCCESS, WARNING, input_style, panel_style, subtle_button,
+    toggle_button_style,
 };
 use crate::model::{DiffFile, FileId, RepoPath};
 use crate::review_session::ReviewSession;
+
+mod outline;
+mod rows;
+
+use outline::{OutlineRow, build as build_outline};
+use rows::{directory_group, file_row};
 
 pub(super) const FILTER_ID: &str = "file-filter";
 pub(super) const FILE_LIST_ID: &str = "changed-files-list";
@@ -22,18 +28,31 @@ pub(super) enum FileNavigation {
 
 #[derive(Debug)]
 struct FileProjection<'a> {
-    files: Vec<&'a DiffFile>,
+    outline: Vec<OutlineRow<'a>>,
     path_matches: usize,
     hidden_by_filter: usize,
 }
 
 impl FileProjection<'_> {
-    fn visible_file_ids(&self) -> Vec<FileId> {
-        self.files.iter().map(|file| file.id).collect()
+    fn is_empty(&self) -> bool {
+        !self
+            .outline
+            .iter()
+            .any(|row| matches!(row, OutlineRow::File { .. }))
+    }
+
+    fn ordered_file_ids(&self) -> Vec<FileId> {
+        self.outline
+            .iter()
+            .filter_map(|row| match row {
+                OutlineRow::File { file, .. } => Some(file.id),
+                OutlineRow::DirectoryGroup { .. } => None,
+            })
+            .collect()
     }
 }
 
-/// Owns the changed-file search and viewed-file visibility preference.
+/// Owns changed-file search and viewed visibility.
 #[derive(Default)]
 pub(super) struct ChangedFilesPanel {
     filter: String,
@@ -59,7 +78,7 @@ impl ChangedFilesPanel {
 
     pub(super) fn navigation(&self, session: &ReviewSession) -> FileNavigation {
         let projection = self.project(session);
-        let order = projection.visible_file_ids();
+        let order = projection.ordered_file_ids();
         if !order.is_empty() {
             FileNavigation::Ordered(order)
         } else if projection.path_matches == 0 {
@@ -100,7 +119,7 @@ impl ChangedFilesPanel {
         });
         let visible_files = matching.len();
         FileProjection {
-            files: matching,
+            outline: build_outline(matching),
             path_matches,
             hidden_by_filter: session.snapshot().files.len().saturating_sub(visible_files),
         }
@@ -123,7 +142,6 @@ impl ChangedFilesPanel {
         let deletions: usize = snapshot.files.iter().map(|file| file.deletions).sum();
         let projection = self.project(session);
         let hidden_count = projection.hidden_by_filter;
-
         let controls = (file_count > 0).then(|| {
             column![
                 text_input("Search changed files…", &self.filter)
@@ -179,17 +197,25 @@ impl ChangedFilesPanel {
 
         let files: Element<'_, Message> = if snapshot.files.is_empty() {
             empty_state("No changed files", "The selected comparison has no diff.")
-        } else if projection.files.is_empty() {
+        } else if projection.is_empty() {
             no_visible_files(self.has_filter(), projection.path_matches)
         } else {
-            let mut list = column![].spacing(4);
-            for file in projection.files {
-                list = list.push(file_row(
-                    session,
-                    file,
-                    draft_file == Some(file.id),
-                    path_columns,
-                ));
+            let mut list = column![].spacing(1);
+            for outline_row in projection.outline {
+                match outline_row {
+                    OutlineRow::DirectoryGroup { path } => {
+                        list = list.push(directory_group(path, path_columns));
+                    }
+                    OutlineRow::File { file, label } => {
+                        list = list.push(file_row(
+                            session,
+                            file,
+                            &label,
+                            draft_file == Some(file.id),
+                            path_columns,
+                        ));
+                    }
+                }
             }
             scrollable(list)
                 .id(FILE_LIST_ID)
@@ -251,41 +277,6 @@ fn viewed_progress(viewed: usize, total: usize, compact: bool) -> String {
     } else {
         format!("Viewed {viewed}/{total}")
     }
-}
-
-fn file_row<'a>(
-    session: &'a ReviewSession,
-    file: &'a DiffFile,
-    has_draft: bool,
-    path_columns: usize,
-) -> Element<'a, Message> {
-    let selected = session.selected_file_id() == Some(file.id);
-    let viewed = session.is_viewed(file.id);
-    let comments = session.comment_count_for(file.id);
-    let path = elided_label(file.display_path(), path_columns, 12.0);
-
-    let meta = row![
-        text(format!("+{}", file.additions)).size(10).color(SUCCESS),
-        text(format!("−{}", file.deletions)).size(10).color(DANGER),
-        (comments > 0).then(|| text(format!("C{comments}")).size(10).color(COMMENT)),
-        has_draft.then(|| text("●").size(10).color(COMMENT)),
-        viewed.then(|| text("✓").size(10).color(SUCCESS)),
-    ]
-    .spacing(7);
-
-    let content = row![
-        badge(file.status.badge(), status_color(file.status)),
-        column![path, meta,].spacing(4).width(Length::Fill),
-    ]
-    .align_y(Alignment::Center)
-    .spacing(8);
-
-    button(content)
-        .width(Length::Fill)
-        .padding([7, 8])
-        .style(move |theme, status| file_button_style(theme, status, selected))
-        .on_press(Message::SelectFile(file.id))
-        .into()
 }
 
 #[cfg(test)]
